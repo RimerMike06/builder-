@@ -91,7 +91,7 @@ jobs:
             fs.writeFileSync(p, src);
           '
 
-          # 4. Перезаписываем app/build.gradle с добавленной core-splashscreen
+          # 4. Перезаписываем app/build.gradle с appcompat + splashscreen + biometric
           APP_ID="com.rimermike06.builder"
 
           cat > app/build.gradle << EOF
@@ -140,6 +140,7 @@ jobs:
           dependencies {
               implementation fileTree(include: ['*.jar'], dir: 'libs')
               implementation project(':capacitor-android')
+              implementation "androidx.appcompat:appcompat:1.7.0"
               implementation "androidx.biometric:biometric:1.1.0"
               implementation "androidx.core:core-splashscreen:1.2.0"
           }
