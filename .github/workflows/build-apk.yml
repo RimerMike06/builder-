@@ -68,37 +68,60 @@ jobs:
           npx cap sync android
           cd android
 
-          # Надёжно перезаписываем app/build.gradle через Node.js
-          node -e '
-            const fs = require("fs");
-            const p = "app/build.gradle";
-            let src = fs.readFileSync(p, "utf8");
+          APP_ID="com.rimermike06.builder"
+          APP_NAME="APK Сборщик"
 
-            // 1. Удаляем старые блоки signingConfigs и buildTypes, если они есть
-            src = src.replace(/signingConfigs\s*\{[\s\S]*?\}/g, "");
-            src = src.replace(/buildTypes\s*\{[\s\S]*?\}/g, "");
+          cat > app/build.gradle << EOF
+          apply plugin: 'com.android.application'
 
-            // 2. Вставляем signingConfigs и buildTypes перед dependencies
-            const inject = `
-            signingConfigs {
-                release {
-                    storeFile file("../../release.keystore")
-                    storePassword "keystore_pass_2024"
-                    keyAlias "key0"
-                    keyPassword "keystore_pass_2024"
-                }
-            }
-            buildTypes {
-                release {
-                    signingConfig signingConfigs.release
-                    minifyEnabled false
-                }
-            }
-            `;
-            src = src.replace(/dependencies\s*\{/, inject + "\n    dependencies {");
+          android {
+              namespace "$APP_ID"
+              compileSdk 35
 
-            fs.writeFileSync(p, src);
-          '
+              defaultConfig {
+                  applicationId "$APP_ID"
+                  minSdkVersion 23
+                  targetSdkVersion 35
+                  versionCode 1
+                  versionName "1.0"
+              }
+
+              signingConfigs {
+                  release {
+                      storeFile file("../../release.keystore")
+                      storePassword "keystore_pass_2024"
+                      keyAlias "key0"
+                      keyPassword "keystore_pass_2024"
+                  }
+              }
+
+              buildTypes {
+                  release {
+                      signingConfig signingConfigs.release
+                      minifyEnabled false
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_21
+                  targetCompatibility JavaVersion.VERSION_21
+              }
+          }
+
+          repositories {
+              flatDir{
+                  dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+              }
+          }
+
+          dependencies {
+              implementation fileTree(include: ['*.jar'], dir: 'libs')
+              implementation project(':capacitor-android')
+              implementation "androidx.biometric:biometric:1.1.0"
+          }
+
+          apply from: 'capacitor.build.gradle'
+          EOF
 
           chmod +x gradlew
           ./gradlew assembleRelease
