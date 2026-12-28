@@ -1,0 +1,665 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>APK Конструктор</title>
+<meta name="theme-color" content="#0a1425">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; min-height: 100%;
+    background: #0a1425; color: #e8f1ff;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 15px;
+  }
+  .wrap { max-width: 600px; margin: 0 auto; padding: 16px 14px 60px; }
+  h1 { font-size: 22px; margin: 6px 0 4px; color: #7cc4ff; display: flex; align-items: center; gap: 8px; }
+  .sub { color: #7a97b3; font-size: 13px; margin-bottom: 16px; }
+  .card {
+    background: #10233d; border: 1px solid #1e3a5c; border-radius: 14px;
+    padding: 14px; margin-bottom: 14px;
+  }
+  .card h2 { font-size: 15px; margin: 0 0 10px; color: #9bd3ff; text-transform: uppercase; letter-spacing: 0.5px; }
+  label { display: block; font-size: 12px; color: #8aa8c5; margin: 8px 0 4px; }
+  input[type=text], input[type=password], textarea, select {
+    width: 100%; padding: 10px 12px; font-size: 14px;
+    background: #081729; color: #fff; border: 1px solid #254b75;
+    border-radius: 10px; outline: none; font-family: inherit;
+  }
+  textarea { min-height: 90px; resize: vertical; font-family: ui-monospace, monospace; font-size: 12px; }
+  input:focus, textarea:focus { border-color: #4af; }
+  .row { display: flex; gap: 8px; }
+  .row > * { flex: 1; }
+  button, .btn {
+    display: inline-block; text-align: center; text-decoration: none;
+    padding: 11px 14px; font-size: 14px; font-weight: 700;
+    border: none; border-radius: 10px; cursor: pointer;
+    background: #1f4977; color: #fff; margin-top: 8px;
+    -webkit-tap-highlight-color: transparent;
+  }
+  button:active, .btn:active { transform: scale(0.98); }
+  .primary { background: linear-gradient(180deg, #4af, #2376c9); color: #fff; }
+  .warn { background: #6b3b1e; color: #ffd8b0; }
+  .danger { background: #6b1e28; color: #ffb0b8; }
+  .full { width: 100%; }
+  .small { font-size: 12px; padding: 8px 10px; }
+  .muted { color: #7a97b3; font-size: 12px; margin-top: 6px; line-height: 1.4; }
+  .badge {
+    display: inline-block; padding: 2px 8px; border-radius: 10px;
+    font-size: 11px; font-weight: 700; margin-left: 6px;
+  }
+  .badge.ok { background: #144d2c; color: #7dffa9; }
+  .badge.err { background: #5a1d24; color: #ff9aa5; }
+  .badge.wait { background: #4a3b14; color: #ffe07a; }
+  .file-item {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 7px 9px; background: #081729; border-radius: 8px;
+    margin-top: 6px; font-size: 12px; font-family: ui-monospace, monospace;
+  }
+  .file-item button { margin: 0; padding: 4px 8px; font-size: 12px; background: #5a1d24; }
+  #log {
+    background: #06101e; border-radius: 10px; padding: 10px;
+    font-family: ui-monospace, monospace; font-size: 11px;
+    color: #9fc5e8; max-height: 180px; overflow-y: auto;
+    white-space: pre-wrap; word-break: break-word; border: 1px solid #1a3350;
+  }
+  .apk-box {
+    display: none; margin-top: 12px; padding: 14px;
+    background: #0d3a25; border: 2px solid #2ecc71; border-radius: 14px; text-align: center;
+  }
+  .apk-box.show { display: block; }
+  .apk-name { font-size: 16px; font-weight: bold; color: #7dffa9; margin-bottom: 4px; }
+  .apk-meta { font-size: 12px; color: #9adbb8; margin-bottom: 10px; }
+  details { margin-top: 8px; }
+  summary { cursor: pointer; color: #7cc4ff; font-size: 13px; padding: 6px 0; }
+  code { background: #081729; padding: 2px 5px; border-radius: 4px; font-size: 12px; color: #9bd3ff; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🏒 APK Конструктор</h1>
+  <div class="sub">Загрузи обновление — GitHub соберёт APK и отдаст его сюда</div>
+
+  <!-- 1. GITHUB -->
+  <div class="card">
+    <h2>1. GitHub аккаунт</h2>
+    <label>Токен доступа (Personal Access Token)</label>
+    <input id="token" type="password" placeholder="ghp_..." autocomplete="off">
+    <div class="row">
+      <button id="btnAuth" class="primary">Проверить токен</button>
+      <button id="btnSaveToken" class="small">Сохранить</button>
+    </div>
+    <div id="authStatus" class="muted">Токен хранится только на этом телефоне.</div>
+
+    <details>
+      <summary>Как получить токен (нажми)</summary>
+      <div class="muted">
+        1. Открой в браузере: <code>github.com/settings/tokens/new</code><br>
+        2. Note: <code>APK Builder</code><br>
+        3. Expiration: <code>No expiration</code> (или 90 дней)<br>
+        4. Отметь галочки: <b>repo</b> и <b>workflow</b><br>
+        5. Нажми <b>Generate token</b> и скопируй <code>ghp_...</code> сюда.
+      </div>
+    </details>
+
+    <label>Владелец (owner)</label>
+    <input id="owner" type="text" placeholder="RimerMike06">
+    <label>Репозиторий</label>
+    <div class="row">
+      <input id="repo" type="text" placeholder="hockey-" value="hockey-">
+      <button id="btnCheckRepo" class="small">Проверить</button>
+    </div>
+    <label>Ветка</label>
+    <input id="branch" type="text" value="main">
+    <div id="repoStatus" class="muted"></div>
+  </div>
+
+  <!-- 2. ЗАГРУЗКА -->
+  <div class="card">
+    <h2>2. Загрузить проект / обновление</h2>
+    <label>Выбрать файлы или ZIP-архив проекта</label>
+    <input id="fileInput" type="file" multiple accept=".html,.htm,.js,.css,.json,.txt,.zip,.png,.jpg,.jpeg,.svg,.ico">
+    <div class="muted">Можно выбрать сразу несколько файлов или один ZIP. Для ZIP папки распакуются автоматически.</div>
+
+    <div id="filesList"></div>
+
+    <label style="margin-top:12px">Или вставить код index.html текстом</label>
+    <textarea id="codeInput" placeholder="<!doctype html> ..."></textarea>
+    <button id="btnAddCode" class="small">➕ Добавить код как index.html</button>
+
+    <label style="margin-top:10px">Сообщение коммита</label>
+    <input id="commitMsg" type="text" value="Обновление игры через APK Конструктор">
+
+    <button id="btnPush" class="primary full">🚀 Загрузить в GitHub и собрать APK</button>
+    <div id="pushStatus" class="muted"></div>
+  </div>
+
+  <!-- 3. СБОРКА -->
+  <div class="card">
+    <h2>3. Сборка и статус</h2>
+    <div class="row">
+      <button id="btnWorkflow" class="small warn">⚙️ Установить workflow</button>
+      <button id="btnRebuild" class="small">🔄 Пересобрать</button>
+    </div>
+    <div id="buildStatus" class="muted" style="margin-top:10px">Ожидание действий...</div>
+
+    <div id="apkBox" class="apk-box">
+      <div class="apk-name" id="apkName">hockey.apk</div>
+      <div class="apk-meta" id="apkMeta"></div>
+      <a id="apkDownload" class="btn primary full" target="_blank" rel="noopener">⬇️ Скачать и установить APK</a>
+      <div class="muted" style="margin-top:8px">Если не скачивается — откроется страница релиза GitHub.</div>
+    </div>
+
+    <label style="margin-top:12px">Лог</label>
+    <div id="log">Готов к работе.</div>
+  </div>
+</div>
+
+<script>
+// ─── Элементы ───
+const $ = id => document.getElementById(id);
+const tokenEl = $("token"), ownerEl = $("owner"), repoEl = $("repo"), branchEl = $("branch");
+const logEl = $("log");
+const filesListEl = $("filesList");
+const apkBox = $("apkBox");
+
+// ─── Состояние ───
+let pendingFiles = [];
+let currentCommitSha = null;
+let pollTimer = null;
+let buildStartTime = 0;
+let lastRepoInfo = null;
+
+// ─── Утилиты ───
+function log(msg, isErr) {
+  const t = new Date().toLocaleTimeString();
+  logEl.textContent += `\n[${t}] ${msg}`;
+  logEl.scrollTop = logEl.scrollHeight;
+}
+function setStatus(el, html) { el.innerHTML = html; }
+function fmtSize(b) {
+  if (b < 1024) return b + " Б";
+  if (b < 1024*1024) return (b/1024).toFixed(1) + " КБ";
+  return (b/1024/1024).toFixed(2) + " МБ";
+}
+function utf8ToBase64(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+function arrayBufferToBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+function cleanPath(p) {
+  p = p.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, "");
+  if (p.includes("../") || p === "..") return null;
+  if (p.startsWith("__MACOSX/") || p.endsWith(".DS_Store") || p.endsWith("Thumbs.db")) return null;
+  return p;
+}
+
+// ─── Сохранение токена ───
+function loadSaved() {
+  const t = localStorage.getItem("gh_token");
+  const o = localStorage.getItem("gh_owner");
+  const r = localStorage.getItem("gh_repo");
+  const b = localStorage.getItem("gh_branch");
+  if (t) tokenEl.value = t;
+  if (o) ownerEl.value = o;
+  if (r) repoEl.value = r;
+  if (b) branchEl.value = b;
+}
+loadSaved();
+
+$("btnSaveToken").onclick = () => {
+  localStorage.setItem("gh_token", tokenEl.value.trim());
+  localStorage.setItem("gh_owner", ownerEl.value.trim());
+  localStorage.setItem("gh_repo", repoEl.value.trim());
+  localStorage.setItem("gh_branch", branchEl.value.trim() || "main");
+  log("Токен и настройки репозитория сохранены на телефоне.");
+};
+
+// ─── GitHub API ───
+async function gh(path, opts = {}) {
+  const token = tokenEl.value.trim();
+  if (!token) throw new Error("Не указан GitHub токен");
+  const res = await fetch("https://api.github.com" + path, {
+    ...opts,
+    headers: {
+      "Authorization": "Bearer " + token,
+      "Accept": "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      ...(opts.headers || {})
+    }
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    let msg = text;
+    try { const j = JSON.parse(text); msg = j.message || text; } catch {}
+    throw new Error(`GitHub ${res.status}: ${msg}`);
+  }
+  if (res.status === 204) return null;
+  return res.json();
+}
+
+// ─── Проверка токена ───
+$("btnAuth").onclick = async () => {
+  const st = $("authStatus");
+  try {
+    setStatus(st, "Проверяю...");
+    const u = await gh("/user");
+    if (!ownerEl.value.trim()) ownerEl.value = u.login;
+    setStatus(st, `✅ Вошли как <b>${u.login}</b>`);
+    log("Токен валиден. Пользователь: " + u.login);
+  } catch (e) {
+    setStatus(st, `<span class="badge err">Ошибка</span> ${e.message}`);
+    log("Ошибка токена: " + e.message, true);
+  }
+};
+
+// ─── Проверка репозитория ───
+$("btnCheckRepo").onclick = async () => {
+  const st = $("repoStatus");
+  try {
+    const o = ownerEl.value.trim(), r = repoEl.value.trim();
+    if (!o || !r) throw new Error("Укажи owner и repo");
+    setStatus(st, "Проверяю репозиторий...");
+    const info = await gh(`/repos/${o}/${r}`);
+    lastRepoInfo = info;
+    const priv = info.private ? '<span class="badge err">Private</span>' : '<span class="badge ok">Public</span>';
+    setStatus(st, `✅ Репозиторий найден ${priv}<br>Ветка по умолчанию: ${info.default_branch}`);
+    if (info.private) {
+      st.innerHTML += `<div class="muted">⚠️ Приватный репозиторий: ссылка на APK не откроется напрямую в браузере. Сделай репозиторий Public в Settings → Danger Zone.</div>`;
+    }
+    if (!branchEl.value.trim()) branchEl.value = info.default_branch;
+    log(`Репозиторий ${o}/${r} готов.`);
+  } catch (e) {
+    setStatus(st, `<span class="badge err">Ошибка</span> ${e.message}`);
+    log("Ошибка репозитория: " + e.message, true);
+  }
+};
+
+// ─── Очередь файлов ───
+function renderFiles() {
+  filesListEl.innerHTML = "";
+  if (!pendingFiles.length) {
+    filesListEl.innerHTML = `<div class="muted">Файлы ещё не выбраны.</div>`;
+    return;
+  }
+  pendingFiles.forEach((f, idx) => {
+    const div = document.createElement("div");
+    div.className = "file-item";
+    div.innerHTML = `<span>📄 ${f.path} <span style="color:#6a8ba5">(${fmtSize(f.size)})</span></span>`;
+    const btn = document.createElement("button");
+    btn.textContent = "✕";
+    btn.onclick = () => { pendingFiles.splice(idx, 1); renderFiles(); };
+    div.appendChild(btn);
+    filesListEl.appendChild(div);
+  });
+}
+renderFiles();
+
+// ─── Выбор файлов / ZIP ───
+$("fileInput").onchange = async (e) => {
+  const files = Array.from(e.target.files || []);
+  if (!files.length) return;
+  for (const file of files) {
+    if (file.name.toLowerCase().endsWith(".zip")) {
+      if (typeof JSZip === "undefined") {
+        alert("Нет доступа к библиотеке ZIP (нужен интернет при первом запуске).");
+        continue;
+      }
+      log("Распаковываю ZIP: " + file.name);
+      const buf = await file.arrayBuffer();
+      const zip = await JSZip.loadAsync(buf);
+      let entries = [];
+      for (const [name, zf] of Object.entries(zip.files)) {
+        if (zf.dir) continue;
+        const cp = cleanPath(name);
+        if (!cp) continue;
+        entries.push({ name: cp, zf });
+      }
+      // Если все файлы лежат внутри одной общей папки — убираем её
+      if (entries.length > 0) {
+        const firstSeg = entries[0].name.split("/")[0];
+        const allShare = entries.every(en => en.name.includes("/") && en.name.split("/")[0] === firstSeg);
+        if (allShare) {
+          entries = entries.map(en => ({ ...en, name: en.name.split("/").slice(1).join("/") }));
+        }
+      }
+      for (const en of entries) {
+        const ab = await en.zf.async("arraybuffer");
+        pendingFiles.push({
+          path: en.name,
+          base64: arrayBufferToBase64(ab),
+          size: ab.byteLength
+        });
+      }
+      log(`ZIP распакован: добавлено ${entries.length} файлов.`);
+    } else {
+      const cp = cleanPath(file.name);
+      if (!cp) continue;
+      const ab = await file.arrayBuffer();
+      pendingFiles.push({
+        path: cp,
+        base64: arrayBufferToBase64(ab),
+        size: ab.byteLength
+      });
+    }
+  }
+  $("fileInput").value = "";
+  renderFiles();
+  log(`В очереди файлов: ${pendingFiles.length}`);
+};
+
+// ─── Добавить текст как index.html ───
+$("btnAddCode").onclick = () => {
+  const code = $("codeInput").value;
+  if (!code.trim()) { alert("Вставь код в текстовое поле"); return; }
+  const b64 = utf8ToBase64(code);
+  pendingFiles = pendingFiles.filter(f => f.path !== "index.html");
+  pendingFiles.push({ path: "index.html", base64: b64, size: new Blob([code]).size });
+  $("codeInput").value = "";
+  renderFiles();
+  log("Код добавлен как index.html");
+};
+
+// ─── Единый коммит через Git Trees API ───
+async function pushFilesToGitHub(commitMessage) {
+  const o = ownerEl.value.trim(), r = repoEl.value.trim(), br = branchEl.value.trim() || "main";
+  if (!o || !r) throw new Error("Заполни owner и repo");
+  if (!pendingFiles.length) throw new Error("Нет файлов для загрузки");
+
+  log("Читаю текущее состояние ветки...");
+  const ref = await gh(`/repos/${o}/${r}/git/ref/heads/${br}`);
+  const headSha = ref.object.sha;
+  const commitObj = await gh(`/repos/${o}/${r}/git/commits/${headSha}`);
+  const baseTreeSha = commitObj.tree.sha;
+
+  log(`Создаю blob для ${pendingFiles.length} файлов...`);
+  const treeEntries = [];
+  for (const f of pendingFiles) {
+    const blob = await gh(`/repos/${o}/${r}/git/blobs`, {
+      method: "POST",
+      body: JSON.stringify({ content: f.base64, encoding: "base64" })
+    });
+    treeEntries.push({ path: f.path, mode: "100644", type: "blob", sha: blob.sha });
+  }
+
+  log("Формирую новое дерево...");
+  const tree = await gh(`/repos/${o}/${r}/git/trees`, {
+    method: "POST",
+    body: JSON.stringify({ base_tree: baseTreeSha, tree: treeEntries })
+  });
+
+  log("Создаю коммит...");
+  const newCommit = await gh(`/repos/${o}/${r}/git/commits`, {
+    method: "POST",
+    body: JSON.stringify({
+      message: commitMessage || "Обновление через APK Конструктор",
+      tree: tree.sha,
+      parents: [headSha]
+    })
+  });
+
+  log("Обновляю ветку " + br + "...");
+  await gh(`/repos/${o}/${r}/git/refs/heads/${br}`, {
+    method: "PATCH",
+    body: JSON.stringify({ sha: newCommit.sha, force: false })
+  });
+
+  return newCommit.sha;
+}
+
+// ─── Кнопка: загрузить и собрать ───
+$("btnPush").onclick = async () => {
+  const st = $("pushStatus");
+  try {
+    setStatus(st, "⏳ Загружаю файлы в GitHub...");
+    apkBox.classList.remove("show");
+    stopPolling();
+    const sha = await pushFilesToGitHub($("commitMsg").value.trim());
+    currentCommitSha = sha;
+    buildStartTime = Date.now();
+    setStatus(st, `✅ Коммит создан: <code>${sha.slice(0,7)}</code>. Запускаю отслеживание сборки...`);
+    log("Файлы отправлены. Коммит: " + sha);
+    pendingFiles = [];
+    renderFiles();
+    startPolling(sha);
+  } catch (e) {
+    setStatus(st, `<span class="badge err">Ошибка</span> ${e.message}`);
+    log("Ошибка загрузки: " + e.message, true);
+  }
+};
+
+// ─── Установка workflow шаблона ───
+const WORKFLOW_YAML = `name: Build APK
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Accept Android licenses
+        run: yes | sdkmanager --licenses > /dev/null || true
+
+      - name: Build APK with Capacitor
+        run: |
+          mkdir -p _apk_build/www
+          cp index.html manifest.json sw.js _apk_build/www/ 2>/dev/null || cp index.html _apk_build/www/
+          cd _apk_build
+
+          cat > package.json << 'EOF'
+          {
+            "name": "hockey-app",
+            "version": "1.0.0",
+            "private": true
+          }
+          EOF
+
+          cat > capacitor.config.json << 'EOF'
+          {
+            "appId": "com.rimermike06.hockey",
+            "appName": "Настольный хоккей",
+            "webDir": "www"
+          }
+          EOF
+
+          npm install @capacitor/core @capacitor/cli @capacitor/android
+          npx cap add android
+          npx cap sync android
+
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+          cp app/build/outputs/apk/debug/app-debug.apk ../../hockey.apk
+
+      - name: Create Release with APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.\${{ github.run_number }}
+          name: Хоккей v1.0.\${{ github.run_number }}
+          files: hockey.apk
+`;
+
+$("btnWorkflow").onclick = async () => {
+  const st = $("pushStatus");
+  try {
+    const o = ownerEl.value.trim(), r = repoEl.value.trim(), br = branchEl.value.trim() || "main";
+    if (!o || !r) throw new Error("Укажи owner и repo");
+    setStatus(st, "⏳ Устанавливаю workflow сборки APK...");
+    const path = ".github/workflows/build-apk.yml";
+    const b64 = utf8ToBase64(WORKFLOW_YAML);
+    let sha = null;
+    try {
+      const existing = await gh(`/repos/${o}/${r}/contents/${path}?ref=${br}`);
+      sha = existing.sha;
+    } catch (e) {
+      // файла ещё нет — норм
+    }
+    const body = {
+      message: "Установка workflow сборки APK",
+      content: b64,
+      branch: br
+    };
+    if (sha) body.sha = sha;
+    await gh(`/repos/${o}/${r}/contents/${path}`, {
+      method: "PUT",
+      body: JSON.stringify(body)
+    });
+    setStatus(st, "✅ Workflow установлен! Теперь можно загружать проект.");
+    log("Workflow .github/workflows/build-apk.yml установлен.");
+  } catch (e) {
+    setStatus(st, `<span class="badge err">Ошибка</span> ${e.message}`);
+    log("Ошибка установки workflow: " + e.message, true);
+  }
+};
+
+// ─── Пересобрать без изменений ───
+$("btnRebuild").onclick = async () => {
+  const st = $("buildStatus");
+  try {
+    const o = ownerEl.value.trim(), r = repoEl.value.trim(), br = branchEl.value.trim() || "main";
+    setStatus(st, "⏳ Запускаю сборку...");
+    apkBox.classList.remove("show");
+    stopPolling();
+    await gh(`/repos/${o}/${r}/actions/workflows/build-apk.yml/dispatches`, {
+      method: "POST",
+      body: JSON.stringify({ ref: br })
+    });
+    currentCommitSha = null;
+    buildStartTime = Date.now();
+    log("Запущена пересборка (workflow_dispatch).");
+    startPolling(null);
+  } catch (e) {
+    setStatus(st, `<span class="badge err">Ошибка</span> ${e.message}`);
+    log("Ошибка пересборки: " + e.message, true);
+  }
+};
+
+// ─── Отслеживание сборки ───
+function stopPolling() {
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+}
+
+function startPolling(expectedSha) {
+  stopPolling();
+  const st = $("buildStatus");
+  let ticks = 0;
+
+  const tick = async () => {
+    ticks++;
+    const o = ownerEl.value.trim(), r = repoEl.value.trim(), br = branchEl.value.trim() || "main";
+    try {
+      const data = await gh(`/repos/${o}/${r}/actions/runs?per_page=10&branch=${encodeURIComponent(br)}`);
+      const runs = data.workflow_runs || [];
+      let run = null;
+      if (expectedSha) {
+        run = runs.find(x => x.head_sha === expectedSha);
+      }
+      if (!run) {
+        run = runs.find(x => new Date(x.created_at).getTime() >= buildStartTime - 8000);
+      }
+      if (!run) {
+        setStatus(st, `⏳ Ожидание запуска сборки... (${ticks * 3}с)`);
+        if (ticks > 20) { // ~60s
+          setStatus(st, `<span class="badge wait">Долго нет запуска</span> Проверь, что workflow установлен кнопкой выше и ветка совпадает.`);
+        }
+        return;
+      }
+      const status = run.status;
+      const concl = run.conclusion;
+      if (status === "completed") {
+        stopPolling();
+        if (concl === "success") {
+          setStatus(st, `✅ Сборка завершена успешно! <a href="${run.html_url}" target="_blank" style="color:#7cc4ff">Лог</a>`);
+          log("Сборка успешна. Получаю релиз с APK...");
+          await fetchLatestApk();
+        } else {
+          setStatus(st, `<span class="badge err">Сборка упала</span> (${concl}) <a href="${run.html_url}" target="_blank" style="color:#7cc4ff">Открыть лог</a>`);
+          log("Сборка завершилась ошибкой: " + concl, true);
+        }
+        return;
+      }
+      setStatus(st, `⏳ Сборка идёт: <b>${status}</b> (${ticks * 3}с) <a href="${run.html_url}" target="_blank" style="color:#7cc4ff">Лог</a>`);
+    } catch (e) {
+      log("Ошибка опроса сборки: " + e.message, true);
+    }
+  };
+
+  tick();
+  pollTimer = setInterval(tick, 3000);
+}
+
+// ─── Получить последний APK из Releases ───
+async function fetchLatestApk() {
+  const o = ownerEl.value.trim(), r = repoEl.value.trim();
+  try {
+    const releases = await gh(`/repos/${o}/${r}/releases?per_page=10`);
+    let found = null;
+    for (const rel of releases) {
+      const assets = rel.assets || [];
+      const apk = assets.find(a => a.name.toLowerCase().endsWith(".apk"));
+      if (apk) { found = { rel, apk }; break; }
+    }
+    if (!found) {
+      setStatus($("buildStatus"), `<span class="badge wait">APK не найден</span> Сборка прошла, но релиз с .apk ещё не появился. Обнови через 10 сек или открой вкладку Releases на GitHub.`);
+      return;
+    }
+    const { rel, apk } = found;
+    $("apkName").textContent = apk.name;
+    $("apkMeta").textContent = `Релиз ${rel.tag_name} • ${fmtSize(apk.size)} • ${new Date(rel.created_at).toLocaleString()}`;
+    const link = $("apkDownload");
+    link.href = apk.browser_download_url;
+    // Если репо публичное — откроется напрямую в браузере/загрузчике Android
+    apkBox.classList.add("show");
+    log("APK готов: " + apk.name + " (" + fmtSize(apk.size) + ")");
+    if (lastRepoInfo && lastRepoInfo.private) {
+      log("⚠️ Репозиторий Private — прямая ссылка на APK может не открыться без авторизации.");
+    }
+  } catch (e) {
+    log("Ошибка получения релиза: " + e.message, true);
+  }
+}
+
+// ─── Загрузка сохранённых данных ───
+if (tokenEl.value) {
+  log("Загружены сохранённые настройки. Нажми «Проверить токен».");
+}
+</script>
+</body>
+</html>
