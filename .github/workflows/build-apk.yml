@@ -91,7 +91,7 @@ jobs:
             fs.writeFileSync(p, src);
           '
 
-          # 4. Перезаписываем app/build.gradle с compileSdk 36
+          # 4. Перезаписываем app/build.gradle с добавленной core-splashscreen
           APP_ID="com.rimermike06.builder"
 
           cat > app/build.gradle << EOF
@@ -141,6 +141,7 @@ jobs:
               implementation fileTree(include: ['*.jar'], dir: 'libs')
               implementation project(':capacitor-android')
               implementation "androidx.biometric:biometric:1.1.0"
+              implementation "androidx.core:core-splashscreen:1.2.0"
           }
 
           apply from: 'capacitor.build.gradle'
