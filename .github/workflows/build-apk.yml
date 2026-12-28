@@ -32,7 +32,7 @@ jobs:
       - name: Ensure keystore
         run: |
           if [ ! -f release.keystore ]; then
-            keytool -genkeypair -v -keystore release.keystore -alias key0 -keyalg RSA -keysize 2048 -validity 10000 -storepass "keystore_pass_2024" -keypass "keystore_pass_2024" -dname "CN=App, OU=Dev, O=Dev, L=City, S=State, C=US"
+            keytool -genkeypair -v -keystore release.keystore -storetype PKCS12 -alias key0 -keyalg RSA -keysize 2048 -validity 10000 -storepass "keystore_pass_2024" -keypass "keystore_pass_2024" -dname "CN=App, OU=Dev, O=Dev, L=City, S=State, C=US"
             git config user.name "github-actions"
             git config user.email "actions@github.com"
             git add release.keystore
@@ -91,7 +91,7 @@ jobs:
             fs.writeFileSync(p, src);
           '
 
-          # 4. Перезаписываем app/build.gradle с appcompat + splashscreen + biometric
+          # 4. Перезаписываем app/build.gradle с корректными настройками
           APP_ID="com.rimermike06.builder"
 
           cat > app/build.gradle << EOF
