@@ -463,7 +463,7 @@ jobs:
             let src = fs.readFileSync(p, "utf8");
             src = src.replace(/compileSdkVersion\s*=\s*\d+/g, "compileSdkVersion = 36");
             src = src.replace(/targetSdkVersion\s*=\s*\d+/g, "targetSdkVersion = 36");
-            src = src.replace(/minSdkVersion\s*=\s*\d+/g, "minSdkVersion = 23");
+            src = src.replace(/minSdkVersion\s*=\s*\d+/g, "minSdkVersion = 24");
             fs.writeFileSync(p, src);
           '
 
@@ -593,7 +593,7 @@ jobs:
 
               defaultConfig {
                   applicationId "$APP_ID"
-                  minSdk 23
+                  minSdk 24
                   targetSdk 36
                   versionCode $VERSION_CODE
                   versionName "$VERSION_NAME"
