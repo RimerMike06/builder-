@@ -57,7 +57,6 @@
   .input-wrap textarea + .input-btn:active { transform: scale(0.94); }
   .muted { color: #7a97b3; font-size: 12px; margin-top: 6px; }
 
-  /* Строка с названием проекта + кнопка Новый */
   .proj-row { display: flex; gap: 8px; align-items: center; }
   .proj-row input { flex: 1; min-width: 0; }
   .proj-new-btn {
@@ -164,7 +163,6 @@
 const $ = id => document.getElementById(id);
 let fileList = [];
 
-// ─── Токен и настройки ───
 const savedToken = localStorage.getItem("ab_token");
 if (savedToken) $("token").value = savedToken;
 
@@ -181,7 +179,6 @@ const savedType = localStorage.getItem("ab_buildType");
 if (savedType) $("buildType").value = savedType;
 $("buildType").onchange = () => localStorage.setItem("ab_buildType", $("buildType").value);
 
-// ─── Замок токена ───
 const tokenEl = $("token"), lockBtn = $("btnLockToken");
 let tokenLocked = false;
 
@@ -203,7 +200,6 @@ lockBtn.onclick = () => {
 };
 initTokenLock();
 
-// ─── Сохранённые проекты ───
 function getProjects() {
   try {
     const a = JSON.parse(localStorage.getItem("ab_projects") || "[]");
@@ -240,7 +236,6 @@ $("projSelect").onchange = () => {
   }
 };
 
-// Кнопка «➕ Новый проект»
 $("btnNewProject").onclick = () => {
   $("proj").value = "";
   $("projSelect").value = "";
@@ -251,7 +246,6 @@ $("btnNewProject").onclick = () => {
 renderProjectSelect(savedProj);
 if (savedProj) addProject(savedProj);
 
-// ─── Очистка файлов и кода ───
 function updateFilesInfo() {
   $("filesInfo").textContent = fileList.length
     ? ("Выбрано файлов: " + fileList.length)
@@ -269,7 +263,6 @@ $("btnClearCode").onclick = () => {
   $("code").value = "";
 };
 
-// ─── Биометрия ───
 const isNative = !!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform());
 let Bio = null;
 if (window.Capacitor) {
@@ -290,7 +283,6 @@ async function nativeBioAuth() {
   return await Bio.authenticate({ title: "Вход в APK Сборщик", subtitle: "Приложите палец или введите пароль устройства" });
 }
 
-// ─── Экран блокировки ───
 function showApp() { $("lockScreen").style.display = "none"; $("appScreen").style.display = "block"; }
 function showSetupPin() {
   $("lockScreen").style.display = "flex"; $("appScreen").style.display = "none";
@@ -346,7 +338,6 @@ $("btnForgot").onclick = () => {
 };
 $("btnLock").onclick = () => lockApp();
 
-// ─── Файлы ───
 function b64(str) { const b = new TextEncoder().encode(str); let s = ""; for (let i=0;i<b.length;i++) s += String.fromCharCode(b[i]); return btoa(s); }
 function ab2b64(buf) { const b = new Uint8Array(buf); let s = "", c = 0x8000; for (let i=0;i<b.length;i+=c) s += String.fromCharCode.apply(null, b.subarray(i,i+c)); return btoa(s); }
 function clean(p) {
@@ -384,7 +375,6 @@ $("files").onchange = async e => {
   updateFilesInfo();
 };
 
-// ─── GitHub API ───
 async function gh(path, opts={}) {
   const res = await fetch("https://api.github.com" + path, {
     ...opts,
@@ -403,7 +393,7 @@ async function gh(path, opts={}) {
   return res.status === 204 ? null : res.json();
 }
 
-// ─── Универсальный workflow ───
+// ─── ИСПРАВЛЕННЫЙ УНИВЕРСАЛЬНЫЙ WORKFLOW ───
 const WF = `name: Build App
 on:
   push: { branches: ["main"] }
@@ -457,14 +447,17 @@ jobs:
           npx cap sync android
           cd android
 
-          perl -0pi -e 's/(signingConfigs\\s*\\{)/$1\\n        release {\\n            storeFile file("..\\/..\\/release.keystore")\\n            storePassword "keystore_pass_2024"\\n            keyAlias "key0"\\n            keyPassword "keystore_pass_2024"\\n        }/s' app/build.gradle
+          # Вставляем signingConfigs ПЕРЕД buildTypes
+          perl -0pi -e 's/(buildTypes\\s*\\{)/signingConfigs {\\n        release {\\n            storeFile file("..\\/..\\/release.keystore")\\n            storePassword "keystore_pass_2024"\\n            keyAlias "key0"\\n            keyPassword "keystore_pass_2024"\\n        }\\n    }\\n\\n    $1/' app/build.gradle
+
+          # Внутри buildTypes.release добавляем ссылку на signingConfigs.release
           perl -0pi -e 's/(buildTypes\\s*\\{.*?release\\s*\\{)/$1\\n            signingConfig signingConfigs.release/s' app/build.gradle
 
           sed -i "s/versionCode 1/versionCode \${{ github.run_number }}/" app/build.gradle
           sed -i "s/versionName \\"1.0\\"/versionName \\"1.0.\${{ github.run_number }}\\"/" app/build.gradle
 
           chmod +x gradlew
-          if [ "\$BTYPE" = "aab" ]; then
+          if [ "$BTYPE" = "aab" ]; then
             ./gradlew bundleRelease
             cp app/build/outputs/bundle/release/app-release.aab "../../\${APK%.apk}.aab"
             echo "OUT=\${APK%.apk}.aab" >> \$GITHUB_ENV
@@ -481,7 +474,6 @@ jobs:
           files: \${{ env.OUT }}
 `;
 
-// ─── Сборка ───
 $("go").onclick = async () => {
   const st = $("status"), btn = $("go"), dl = $("dl");
   dl.style.display = "none"; btn.disabled = true;
