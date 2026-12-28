@@ -393,7 +393,7 @@ async function gh(path, opts={}) {
   return res.status === 204 ? null : res.json();
 }
 
-// ─── ИСПРАВЛЕННЫЙ УНИВЕРСАЛЬНЫЙ WORKFLOW ───
+// ─── ПОЛНОСТЬЮ ИСПРАВЛЕННЫЙ УНИВЕРСАЛЬНЫЙ WORKFLOW ───
 const WF = `name: Build App
 on:
   push: { branches: ["main"] }
@@ -431,7 +431,7 @@ jobs:
             try{Object.assign(c,JSON.parse(fs.readFileSync("builder-config.json","utf8")))}catch(e){}
             c.apkName=(c.apkName||"app.apk").replace(/[^a-zA-Z0-9._-]/g,"_");
             fs.writeFileSync("capacitor.config.json",JSON.stringify({appId:c.appId,appName:c.appName,webDir:"www"}));
-            fs.appendFileSync(process.env.GITHUB_ENV,"APK="+c.apkName+"\\nNAME="+c.appName+"\\nBTYPE="+c.buildType+"\\n");
+            fs.appendFileSync(process.env.GITHUB_ENV,"APK="+c.apkName+"\\nNAME="+c.appName+"\\nAPP_ID="+c.appId+"\\nBTYPE="+c.buildType+"\\n");
           '
 
       - name: Build
@@ -447,77 +447,42 @@ jobs:
           npx cap sync android
           cd android
 
-          # Вставляем signingConfigs ПЕРЕД buildTypes
-          perl -0pi -e 's/(buildTypes\\s*\\{)/signingConfigs {\\n        release {\\n            storeFile file("..\\/..\\/release.keystore")\\n            storePassword "keystore_pass_2024"\\n            keyAlias "key0"\\n            keyPassword "keystore_pass_2024"\\n        }\\n    }\\n\\n    $1/' app/build.gradle
+          sed -i 's|distributionUrl=.*|distributionUrl=https\\://services.gradle.org/distributions/gradle-8.11.1-all.zip|' gradle/wrapper/gradle-wrapper.properties
 
-          # Внутри buildTypes.release добавляем ссылку на signingConfigs.release
-const WF = `name: Build App
-on:
-  push: { branches: ["main"] }
-  workflow_dispatch:
-permissions: { contents: write }
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: true }
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - uses: actions/setup-java@v4
-        with: { distribution: "temurin", java-version: "21" }
-      - uses: android-actions/setup-android@v4
-      - run: yes | sdkmanager --licenses > /dev/null || true
-
-      - name: Ensure keystore
-        run: |
-          if [ ! -f release.keystore ]; then
-            keytool -genkeypair -v -keystore release.keystore -alias key0 -keyalg RSA -keysize 2048 -validity 10000 -storepass "keystore_pass_2024" -keypass "keystore_pass_2024" -dname "CN=App, OU=Dev, O=Dev, L=City, S=State, C=US"
-            git config user.name "github-actions"
-            git config user.email "actions@github.com"
-            git add release.keystore
-            git commit -m "Add release keystore [skip ci]" || true
-            git push || true
-          fi
-
-      - name: Config
-        run: |
           node -e '
-            const fs=require("fs");
-            let c={appName:"App",appId:"com.app.id",apkName:"app.apk",buildType:"apk"};
-            try{Object.assign(c,JSON.parse(fs.readFileSync("builder-config.json","utf8")))}catch(e){}
-            c.apkName=(c.apkName||"app.apk").replace(/[^a-zA-Z0-9._-]/g,"_");
-            fs.writeFileSync("capacitor.config.json",JSON.stringify({appId:c.appId,appName:c.appName,webDir:"www"}));
-            fs.appendFileSync(process.env.GITHUB_ENV,"APK="+c.apkName+"\\nNAME="+c.appName+"\\nBTYPE="+c.buildType+"\\n");
+            const fs = require("fs");
+            const p = "build.gradle";
+            let src = fs.readFileSync(p, "utf8");
+            src = src.replace(/com.android.tools.build:gradle:[0-9.]+/g, "com.android.tools.build:gradle:8.9.1");
+            fs.writeFileSync(p, src);
           '
 
-      - name: Build
-        run: |
-          mkdir -p _apk_build/www
-          rsync -a --exclude='_apk_build' --exclude='.git' --exclude='.github' --exclude='*.apk' --exclude='*.aab' --exclude='release.keystore' --exclude='builder-config.json' ./ _apk_build/www/
-          cp capacitor.config.json _apk_build/
-          cp release.keystore _apk_build/
-          cd _apk_build
-          echo '{"name":"app","private":true}' > package.json
-          npm i @capacitor/core @capacitor/cli @capacitor/android
-          npx cap add android
-          npx cap sync android
-          cd android
+          node -e '
+            const fs = require("fs");
+            const p = "variables.gradle";
+            let src = fs.readFileSync(p, "utf8");
+            src = src.replace(/compileSdkVersion\s*=\s*\d+/g, "compileSdkVersion = 36");
+            src = src.replace(/targetSdkVersion\s*=\s*\d+/g, "targetSdkVersion = 36");
+            src = src.replace(/minSdkVersion\s*=\s*\d+/g, "minSdkVersion = 23");
+            fs.writeFileSync(p, src);
+          '
 
-          # Надежно перезаписываем app/build.gradle с правильным порядком блоков
-          cat > app/build.gradle << 'EOF'
+          VERSION_CODE=\${{ github.run_number }}
+          VERSION_NAME="1.0.\${{ github.run_number }}"
+
+          cat > app/build.gradle << EOF
           apply plugin: 'com.android.application'
 
           android {
-              namespace "com.capacitorjs.app"
-              compileSdk 34
+              namespace "$APP_ID"
+              compileSdk 36
 
               defaultConfig {
-                  applicationId "com.capacitorjs.app"
-                  minSdk 22
-                  targetSdk 34
-                  versionCode 1
-                  versionName "1.0"
+                  applicationId "$APP_ID"
+                  minSdk 23
+                  targetSdk 36
+                  versionCode $VERSION_CODE
+                  versionName "$VERSION_NAME"
               }
 
               signingConfigs {
@@ -535,19 +500,35 @@ jobs:
                       minifyEnabled false
                   }
               }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_21
+                  targetCompatibility JavaVersion.VERSION_21
+              }
+          }
+
+          repositories {
+              flatDir{
+                  dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+              }
           }
 
           dependencies {
-              implementation "androidx.biometric:biometric:1.1.0"
+              implementation fileTree(include: ['*.jar'], dir: 'libs')
               implementation project(':capacitor-android')
+              implementation "androidx.appcompat:appcompat:1.7.0"
+              implementation "androidx.biometric:biometric:1.1.0"
+              implementation "androidx.core:core-splashscreen:1.2.0"
           }
+
+          apply from: 'capacitor.build.gradle'
           EOF
 
           chmod +x gradlew
           if [ "$BTYPE" = "aab" ]; then
             ./gradlew bundleRelease
-            cp app/build/outputs/bundle/release/app-release.aab "../../${APK%.apk}.aab"
-            echo "OUT=${APK%.apk}.aab" >> $GITHUB_ENV
+            cp app/build/outputs/bundle/release/app-release.aab "../../\${APK%.apk}.aab"
+            echo "OUT=\${APK%.apk}.aab" >> $GITHUB_ENV
           else
             ./gradlew assembleRelease
             cp app/build/outputs/apk/release/app-release.apk "../../$APK"
@@ -556,9 +537,9 @@ jobs:
 
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: ${{ env.NAME }} v1.0.${{ github.run_number }}
-          files: ${{ env.OUT }}
+          tag_name: v1.0.\${{ github.run_number }}
+          name: \${{ env.NAME }} v1.0.\${{ github.run_number }}
+          files: \${{ env.OUT }}
 `;
 
 $("go").onclick = async () => {
