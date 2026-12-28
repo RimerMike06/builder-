@@ -28,6 +28,7 @@
   }
   button:active { transform: scale(0.98); }
   .primary { background: linear-gradient(180deg, #4af, #2376c9); }
+  .ok { background: linear-gradient(180deg, #2ecc71, #1e8f4e); }
   button:disabled { opacity: 0.5; }
   #status { margin-top: 12px; font-size: 13px; color: #9fc5e8; text-align: center; min-height: 18px; }
   #dl {
@@ -50,31 +51,50 @@
   .lock-box {
     width: 100%; max-width: 360px; text-align: center;
     background: #10233d; border: 1px solid #1e3a5c;
-    border-radius: 18px; padding: 26px 20px;
+    border-radius: 18px; padding: 24px 20px;
     box-shadow: 0 10px 40px rgba(0,0,0,0.6);
   }
-  .lock-icon { font-size: 52px; margin-bottom: 10px; }
-  .lock-box h2 { margin: 0 0 6px; color: #7cc4ff; font-size: 20px; }
-  .lock-box p { color: #8aa8c5; font-size: 13px; min-height: 36px; margin: 8px 0 14px; }
-  .lock-box input { text-align: center; font-size: 18px; letter-spacing: 2px; }
+  .lock-icon { font-size: 52px; margin-bottom: 8px; }
+  .lock-box h2 { margin: 0 0 8px; color: #7cc4ff; font-size: 20px; }
+  .lock-desc { color: #a9c4e0; font-size: 13px; line-height: 1.45; margin: 8px 0 14px; }
+  .lock-input { text-align: center; font-size: 22px; letter-spacing: 8px; font-weight: bold; margin-top: 8px; }
+  .lock-msg { color: #ff9aa5; font-size: 13px; min-height: 18px; margin-top: 8px; }
+  .check-row {
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    margin-top: 12px; font-size: 13px; color: #a9c4e0;
+  }
+  .check-row input { width: auto; }
 </style>
 </head>
 <body>
 
-<!-- Экран блокировки -->
+<!-- Экран блокировки / настройки PIN -->
 <div id="lockScreen">
   <div class="lock-box">
-    <div class="lock-icon">🔒</div>
-    <h2>Вход в приложение</h2>
-    <p id="lockMsg">Приложите палец или введите пароль устройства</p>
-    <button id="btnBio" class="primary">👆 Отпечаток / пароль устройства</button>
+    <div class="lock-icon" id="lockIcon">🔐</div>
+    <h2 id="lockTitle">Защита приложения</h2>
+    <div class="lock-desc" id="lockDesc"></div>
 
-    <div id="pinArea" style="display:none; margin-top:12px;">
-      <input id="pinInput" type="password" inputmode="numeric" placeholder="Пароль приложения">
-      <button id="btnPin">Войти по паролю</button>
+    <!-- Первичная настройка PIN -->
+    <div id="setupArea" style="display:none;">
+      <input id="newPin" class="lock-input" type="password" inputmode="numeric" maxlength="4" placeholder="••••">
+      <input id="newPin2" class="lock-input" type="password" inputmode="numeric" maxlength="4" placeholder="••••" style="margin-top:10px;">
+      <div class="check-row" id="bioCheckRow">
+        <input id="useBioCheck" type="checkbox" checked>
+        <label for="useBioCheck" style="margin:0; font-size:13px; color:#a9c4e0;">Использовать отпечаток пальца</label>
+      </div>
+      <button id="btnSavePin" class="primary ok">Сохранить PIN и войти</button>
     </div>
 
-    <button id="btnShowPin" class="link-btn">Ввести пароль приложения</button>
+    <!-- Ввод PIN -->
+    <div id="loginArea" style="display:none;">
+      <input id="loginPin" class="lock-input" type="password" inputmode="numeric" maxlength="4" placeholder="••••">
+      <button id="btnLoginPin" class="primary">Войти по PIN</button>
+      <button id="btnBioLogin" class="primary" style="display:none;">👆 Войти по отпечатку</button>
+      <button id="btnForgot" class="link-btn">Забыли PIN-код?</button>
+    </div>
+
+    <div class="lock-msg" id="lockMsg"></div>
   </div>
 </div>
 
@@ -114,94 +134,142 @@ let fileList = [];
   $(k).oninput = () => localStorage.setItem("ab_"+k, $(k).value.trim());
 });
 
-// ─── Блокировка по отпечатку / паролю ───
+// ─── Нативный плагин биометрии ───
+const isNative = !!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform());
+let Bio = null;
+if (window.Capacitor) {
+  try {
+    if (Capacitor.registerPlugin) {
+      Bio = Capacitor.registerPlugin("BiometricAuth");
+    } else if (Capacitor.Plugins && Capacitor.Plugins.BiometricAuth) {
+      Bio = Capacitor.Plugins.BiometricAuth;
+    }
+  } catch (e) { Bio = null; }
+}
+let bioAvailable = false;
+
+async function checkBio() {
+  if (!isNative || !Bio) { bioAvailable = false; return; }
+  try {
+    const res = await Bio.isAvailable();
+    bioAvailable = !!(res && res.available);
+  } catch (e) {
+    bioAvailable = false;
+  }
+}
+
+async function nativeBioAuth() {
+  if (!isNative || !Bio) throw new Error("Нативная биометрия недоступна");
+  return await Bio.authenticate({
+    title: "Вход в APK Сборщик",
+    subtitle: "Приложите палец или введите пароль устройства"
+  });
+}
+
+// ─── Логика экрана блокировки ───
 function showApp() {
   $("lockScreen").style.display = "none";
   $("appScreen").style.display = "block";
 }
-function lockApp() {
-  $("appScreen").style.display = "none";
+
+function showSetupPin() {
   $("lockScreen").style.display = "flex";
-  $("pinArea").style.display = "none";
-  $("pinInput").value = "";
-  $("lockMsg").textContent = "Приложите палец или введите пароль устройства";
-  tryNativeBio(true);
+  $("appScreen").style.display = "none";
+  $("lockIcon").textContent = "🔐";
+  $("lockTitle").textContent = "Создайте PIN-код";
+  $("lockDesc").textContent = "Придумайте 4-значный PIN-код. Он будет запрашиваться при каждом запуске приложения.";
+  $("setupArea").style.display = "block";
+  $("loginArea").style.display = "none";
+  $("newPin").value = "";
+  $("newPin2").value = "";
+  $("lockMsg").textContent = "";
+  $("bioCheckRow").style.display = bioAvailable ? "flex" : "none";
+  $("newPin").focus();
 }
-async function tryNativeBio(auto) {
-  const msg = $("lockMsg");
-  // Проверяем наличие нативного плагина Capacitor
-  if (window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.BiometricAuth) {
-    try {
-      msg.textContent = "Ожидание подтверждения...";
-      await Capacitor.Plugins.BiometricAuth.authenticate({
-        title: "Вход в APK Сборщик",
-        subtitle: "Отпечаток пальца или пароль устройства"
-      });
-      msg.textContent = "✅ Успешно";
-      showApp();
-      return;
-    } catch (e) {
-      msg.textContent = "Не удалось войти. Попробуйте ещё раз или введите пароль приложения.";
-      return;
-    }
+
+function showLoginPin() {
+  $("lockScreen").style.display = "flex";
+  $("appScreen").style.display = "none";
+  $("lockIcon").textContent = "🔒";
+  $("lockTitle").textContent = "Введите PIN-код";
+  $("lockDesc").textContent = "Введите ваш 4-значный PIN-код, чтобы открыть приложение.";
+  $("setupArea").style.display = "none";
+  $("loginArea").style.display = "block";
+  $("loginPin").value = "";
+  $("lockMsg").textContent = "";
+  $("btnBioLogin").style.display = (bioAvailable && localStorage.getItem("ab_bio") === "1") ? "block" : "none";
+  $("loginPin").focus();
+}
+
+function lockApp() {
+  const hasPin = !!localStorage.getItem("ab_pin");
+  if (!hasPin) {
+    showSetupPin();
   } else {
-    // Если открыто в браузере или плагин недоступен
-    msg.textContent = "Отпечаток доступен в установленном APK. Используйте пароль приложения.";
-    if (!localStorage.getItem("ab_pin")) {
-      $("pinArea").style.display = "block";
-      msg.textContent = "Задайте пароль приложения (мин. 4 символа) для входа:";
-      $("pinInput").focus();
+    showLoginPin();
+    // Если включён отпечаток — сразу пробуем вызвать системное окно
+    if (bioAvailable && localStorage.getItem("ab_bio") === "1") {
+      setTimeout(() => {
+        $("btnBioLogin").click();
+      }, 250);
     }
   }
 }
 
-$("btnBio").onclick = () => tryNativeBio(false);
+$("btnSavePin").onclick = () => {
+  const p1 = $("newPin").value.trim();
+  const p2 = $("newPin2").value.trim();
+  $("lockMsg").textContent = "";
+  if (!/^\d{4}$/.test(p1)) {
+    $("lockMsg").textContent = "PIN должен состоять ровно из 4 цифр";
+    return;
+  }
+  if (p1 !== p2) {
+    $("lockMsg").textContent = "PIN-коды не совпадают";
+    return;
+  }
+  localStorage.setItem("ab_pin", p1);
+  const useBio = bioAvailable && $("useBioCheck").checked;
+  localStorage.setItem("ab_bio", useBio ? "1" : "0");
+  $("lockMsg").textContent = "";
+  showApp();
+};
 
-$("btnShowPin").onclick = () => {
-  $("pinArea").style.display = "block";
-  $("pinInput").focus();
-  if (!localStorage.getItem("ab_pin")) {
-    $("lockMsg").textContent = "Пароль приложения ещё не задан. Введите новый пароль (мин. 4 символа) — он сохранится.";
+$("btnLoginPin").onclick = () => {
+  const pin = $("loginPin").value.trim();
+  const saved = localStorage.getItem("ab_pin");
+  if (!/^\d{4}$/.test(pin)) {
+    $("lockMsg").textContent = "Введите 4 цифры PIN-кода";
+    return;
+  }
+  if (pin === saved) {
+    showApp();
   } else {
-    $("lockMsg").textContent = "Введите пароль приложения";
+    $("lockMsg").textContent = "Неверный PIN-код. Попробуйте ещё раз.";
+    $("loginPin").value = "";
   }
 };
 
-$("btnPin").onclick = () => {
-  const val = $("pinInput").value.trim();
-  if (val.length < 4) {
-    $("lockMsg").textContent = "Минимум 4 символа";
-    return;
+$("btnBioLogin").onclick = async () => {
+  $("lockMsg").textContent = "";
+  try {
+    await nativeBioAuth();
+    showApp();
+  } catch (e) {
+    $("lockMsg").textContent = "Отпечаток не сработал. Введите PIN-код ниже.";
+    $("loginPin").focus();
   }
-  const saved = localStorage.getItem("ab_pin");
-  if (!saved) {
-    localStorage.setItem("ab_pin", val);
-    $("lockMsg").textContent = "Пароль сохранён";
-    showApp();
-  } else if (saved === val) {
-    $("lockMsg").textContent = "✅ Успешно";
-    showApp();
-  } else {
-    $("lockMsg").textContent = "Неверный пароль";
-    $("pinInput").value = "";
+};
+
+$("btnForgot").onclick = () => {
+  if (confirm("Сбросить PIN-код и задать новый? Токен GitHub и настройки сохранятся.")) {
+    localStorage.removeItem("ab_pin");
+    localStorage.removeItem("ab_bio");
+    showSetupPin();
   }
 };
 
 $("btnLock").onclick = () => lockApp();
-
-// Запускаем проверку при старте
-window.addEventListener("load", () => {
-  // Небольшая задержка, чтобы Capacitor успел зарегистрировать плагины
-  setTimeout(() => {
-    if (localStorage.getItem("ab_pin")) {
-      // Если пароль приложения задан — покажем экран блокировки
-      lockApp();
-    } else {
-      // Иначе пробуем нативную биометрию
-      lockApp();
-    }
-  }, 150);
-});
 
 // ─── Утилиты файлов ───
 function b64(str) {
@@ -266,7 +334,7 @@ async function gh(path, opts={}) {
   return res.status === 204 ? null : res.json();
 }
 
-// ─── Универсальный workflow с нативным плагином биометрии ───
+// ─── Универсальный workflow ───
 const WF = `name: Build APK
 on:
   push: { branches: ["main"] }
@@ -304,62 +372,6 @@ jobs:
           npx cap add android
           npx cap sync android
           cd android
-          # Добавляем библиотеку биометрии AndroidX
-          if ! grep -q "androidx.biometric" app/build.gradle; then
-            sed -i '/dependencies {/a\\    implementation "androidx.biometric:biometric:1.1.0"' app/build.gradle
-          fi
-          MAIN_ACT=$(find app/src/main/java -name "MainActivity.java" | head -n 1)
-          PKG_DIR=$(dirname "$MAIN_ACT")
-          PKG=$(grep "^package " "$MAIN_ACT" | sed 's/package //;s/;//' | tr -d '\\r')
-          cat > "$PKG_DIR/BiometricAuthPlugin.java" << EOF
-          package $PKG;
-          import androidx.biometric.BiometricManager;
-          import androidx.biometric.BiometricPrompt;
-          import androidx.core.content.ContextCompat;
-          import androidx.fragment.app.FragmentActivity;
-          import com.getcapacitor.JSObject;
-          import com.getcapacitor.Plugin;
-          import com.getcapacitor.PluginCall;
-          import com.getcapacitor.PluginMethod;
-          import com.getcapacitor.annotation.CapacitorPlugin;
-          import java.util.concurrent.Executor;
-          @CapacitorPlugin(name = "BiometricAuth")
-          public class BiometricAuthPlugin extends Plugin {
-              @PluginMethod
-              public void authenticate(PluginCall call) {
-                  FragmentActivity activity = getActivity();
-                  if (activity == null) { call.reject("No activity"); return; }
-                  Executor executor = ContextCompat.getMainExecutor(activity);
-                  BiometricPrompt prompt = new BiometricPrompt(activity, executor,
-                      new BiometricPrompt.AuthenticationCallback() {
-                          @Override
-                          public void onAuthenticationError(int code, CharSequence msg) {
-                              super.onAuthenticationError(code, msg);
-                              call.reject(msg.toString(), String.valueOf(code));
-                          }
-                          @Override
-                          public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult res) {
-                              super.onAuthenticationSucceeded(res);
-                              JSObject out = new JSObject();
-                              out.put("success", true);
-                              call.resolve(out);
-                          }
-                      });
-                  BiometricPrompt.PromptInfo info = new BiometricPrompt.PromptInfo.Builder()
-                      .setTitle(call.getString("title", "Подтвердите личность"))
-                      .setSubtitle(call.getString("subtitle", "Отпечаток пальца или пароль"))
-                      .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG | BiometricManager.Authenticators.DEVICE_CREDENTIAL)
-                      .build();
-                  activity.runOnUiThread(() -> {
-                      try { prompt.authenticate(info); } catch (Exception e) { call.reject(e.getMessage()); }
-                  });
-              }
-          }
-          EOF
-          if ! grep -q "BiometricAuthPlugin" "$MAIN_ACT"; then
-            sed -i 's/super.onCreate(savedInstanceState);/registerPlugin(BiometricAuthPlugin.class);\\n    super.onCreate(savedInstanceState);/' "$MAIN_ACT"
-          fi
-          chmod +x gradlew
           ./gradlew assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk "../../$APK"
       - uses: softprops/action-gh-release@v2
@@ -452,6 +464,12 @@ $("go").onclick = async () => {
     btn.disabled = false;
   }
 };
+
+// ─── Инициализация при старте ───
+window.addEventListener("load", async () => {
+  await checkBio();
+  lockApp();
+});
 </script>
 </body>
 </html>
