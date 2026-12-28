@@ -65,11 +65,21 @@ jobs:
             sed -i '/dependencies {/a\    implementation "androidx.biometric:biometric:1.1.0"' app/build.gradle
           fi
 
-          # 2. Создаём нативный плагин BiometricAuthPlugin.java
+          # 2. Находим MainActivity (Java или Kotlin) и определяем пакет
           MAIN_ACT=$(find app/src/main/java -name "MainActivity.java" | head -n 1)
+          if [ -z "$MAIN_ACT" ]; then
+            MAIN_KT=$(find app/src/main/java -name "MainActivity.kt" | head -n 1)
+            if [ -n "$MAIN_KT" ]; then
+              PKG=$(grep "^package " "$MAIN_KT" | sed 's/package //' | tr -d '\r')
+              rm -f "$MAIN_KT"
+              MAIN_ACT="$(dirname "$MAIN_KT")/MainActivity.java"
+            fi
+          else
+            PKG=$(grep "^package " "$MAIN_ACT" | sed 's/package //;s/;//' | tr -d '\r')
+          fi
           PKG_DIR=$(dirname "$MAIN_ACT")
-          PKG=$(grep "^package " "$MAIN_ACT" | sed 's/package //;s/;//' | tr -d '\r')
 
+          # 3. Создаём нативный плагин биометрии
           cat > "$PKG_DIR/BiometricAuthPlugin.java" << EOF
           package $PKG;
 
@@ -86,6 +96,20 @@ jobs:
 
           @CapacitorPlugin(name = "BiometricAuth")
           public class BiometricAuthPlugin extends Plugin {
+
+              @PluginMethod
+              public void isAvailable(PluginCall call) {
+                  BiometricManager bm = BiometricManager.from(getContext());
+                  int can = bm.canAuthenticate(
+                      BiometricManager.Authenticators.BIOMETRIC_STRONG |
+                      BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                  );
+                  JSObject ret = new JSObject();
+                  ret.put("available", can == BiometricManager.BIOMETRIC_SUCCESS);
+                  ret.put("code", can);
+                  call.resolve(ret);
+              }
+
               @PluginMethod
               public void authenticate(PluginCall call) {
                   FragmentActivity activity = getActivity();
@@ -94,30 +118,34 @@ jobs:
                       return;
                   }
                   Executor executor = ContextCompat.getMainExecutor(activity);
-                  BiometricPrompt biometricPrompt = new BiometricPrompt(activity, executor,
+                  BiometricPrompt prompt = new BiometricPrompt(activity, executor,
                       new BiometricPrompt.AuthenticationCallback() {
                           @Override
-                          public void onAuthenticationError(int errorCode, CharSequence errString) {
-                              super.onAuthenticationError(errorCode, errString);
-                              call.reject(errString.toString(), String.valueOf(errorCode));
+                          public void onAuthenticationError(int code, CharSequence msg) {
+                              super.onAuthenticationError(code, msg);
+                              call.reject(msg.toString(), String.valueOf(code));
                           }
                           @Override
-                          public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
-                              super.onAuthenticationSucceeded(result);
-                              JSObject ret = new JSObject();
-                              ret.put("success", true);
-                              call.resolve(ret);
+                          public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult res) {
+                              super.onAuthenticationSucceeded(res);
+                              JSObject out = new JSObject();
+                              out.put("success", true);
+                              call.resolve(out);
                           }
                       });
 
-                  BiometricPrompt.PromptInfo.Builder builder = new BiometricPrompt.PromptInfo.Builder()
-                      .setTitle(call.getString("title", "Подтвердите личность"))
+                  BiometricPrompt.PromptInfo info = new BiometricPrompt.PromptInfo.Builder()
+                      .setTitle(call.getString("title", "Вход в приложение"))
                       .setSubtitle(call.getString("subtitle", "Отпечаток пальца или пароль устройства"))
-                      .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
+                      .setAllowedAuthenticators(
+                          BiometricManager.Authenticators.BIOMETRIC_STRONG |
+                          BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                      )
+                      .build();
 
                   activity.runOnUiThread(() -> {
                       try {
-                          biometricPrompt.authenticate(builder.build());
+                          prompt.authenticate(info);
                       } catch (Exception e) {
                           call.reject(e.getMessage());
                       }
@@ -126,12 +154,23 @@ jobs:
           }
           EOF
 
-          # 3. Регистрируем плагин в MainActivity.java
-          if ! grep -q "BiometricAuthPlugin" "$MAIN_ACT"; then
-            sed -i 's/super.onCreate(savedInstanceState);/registerPlugin(BiometricAuthPlugin.class);\n    super.onCreate(savedInstanceState);/' "$MAIN_ACT"
-          fi
+          # 4. Полностью перезаписываем MainActivity.java с регистрацией плагина
+          cat > "$MAIN_ACT" << EOF
+          package $PKG;
 
-          # 4. Собираем APK
+          import android.os.Bundle;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  registerPlugin(BiometricAuthPlugin.class);
+                  super.onCreate(savedInstanceState);
+              }
+          }
+          EOF
+
+          # 5. Собираем APK
           chmod +x gradlew
           ./gradlew assembleDebug
 
