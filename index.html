@@ -4,7 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>APK Сборщик</title>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <style>
   * { box-sizing: border-box; }
   body {
@@ -93,11 +92,11 @@
   <div class="lock-box">
     <div class="lock-icon" id="lockIcon">🔐</div>
     <h2 id="lockTitle">Защита приложения</h2>
-    <div class="lock-desc" id="lockDesc"></div>
+    <div class="lock-desc" id="lockDesc">Загрузка...</div>
     <div id="setupArea" style="display:none;">
       <input id="newPin" class="lock-input" type="password" inputmode="numeric" maxlength="4" placeholder="••••">
       <input id="newPin2" class="lock-input" type="password" inputmode="numeric" maxlength="4" placeholder="••••" style="margin-top:10px;">
-      <div class="check-row" id="bioCheckRow">
+      <div class="check-row" id="bioCheckRow" style="display:none;">
         <input id="useBioCheck" type="checkbox" checked>
         <label for="useBioCheck" style="margin:0; font-size:13px; color:#a9c4e0;">Использовать отпечаток пальца</label>
       </div>
@@ -263,6 +262,7 @@ $("btnClearCode").onclick = () => {
   $("code").value = "";
 };
 
+// ─── Биометрия (неблокирующая) ───
 const isNative = !!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform());
 let Bio = null;
 if (window.Capacitor) {
@@ -275,39 +275,62 @@ let bioAvailable = false;
 
 async function checkBio() {
   if (!isNative || !Bio) { bioAvailable = false; return; }
-  try { const res = await Bio.isAvailable(); bioAvailable = !!(res && res.available); }
-  catch (e) { bioAvailable = false; }
+  try {
+    const res = await Promise.race([
+      Bio.isAvailable(),
+      new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 2000))
+    ]);
+    bioAvailable = !!(res && res.available);
+  } catch (e) {
+    bioAvailable = false;
+  }
 }
 async function nativeBioAuth() {
   if (!isNative || !Bio) throw new Error("Нативная биометрия недоступна");
-  return await Bio.authenticate({ title: "Вход в APK Сборщик", subtitle: "Приложите палец или введите пароль устройства" });
+  return await Bio.authenticate({
+    title: "Вход в APK Сборщик",
+    subtitle: "Приложите палец или введите пароль устройства"
+  });
 }
 
-function showApp() { $("lockScreen").style.display = "none"; $("appScreen").style.display = "block"; }
+// ─── Экран блокировки ───
+function showApp() {
+  $("lockScreen").style.display = "none";
+  $("appScreen").style.display = "block";
+}
 function showSetupPin() {
-  $("lockScreen").style.display = "flex"; $("appScreen").style.display = "none";
-  $("lockIcon").textContent = "🔐"; $("lockTitle").textContent = "Создайте PIN-код";
+  $("lockScreen").style.display = "flex";
+  $("appScreen").style.display = "none";
+  $("lockIcon").textContent = "🔐";
+  $("lockTitle").textContent = "Создайте PIN-код";
   $("lockDesc").textContent = "Придумайте 4-значный PIN-код. Он будет запрашиваться при каждом запуске.";
-  $("setupArea").style.display = "block"; $("loginArea").style.display = "none";
-  $("newPin").value = ""; $("newPin2").value = ""; $("lockMsg").textContent = "";
+  $("setupArea").style.display = "block";
+  $("loginArea").style.display = "none";
+  $("newPin").value = "";
+  $("newPin2").value = "";
+  $("lockMsg").textContent = "";
   $("bioCheckRow").style.display = bioAvailable ? "flex" : "none";
-  $("newPin").focus();
 }
 function showLoginPin() {
-  $("lockScreen").style.display = "flex"; $("appScreen").style.display = "none";
-  $("lockIcon").textContent = "🔒"; $("lockTitle").textContent = "Введите PIN-код";
+  $("lockScreen").style.display = "flex";
+  $("appScreen").style.display = "none";
+  $("lockIcon").textContent = "🔒";
+  $("lockTitle").textContent = "Введите PIN-код";
   $("lockDesc").textContent = "Введите ваш 4-значный PIN-код, чтобы открыть приложение.";
-  $("setupArea").style.display = "none"; $("loginArea").style.display = "block";
-  $("loginPin").value = ""; $("lockMsg").textContent = "";
+  $("setupArea").style.display = "none";
+  $("loginArea").style.display = "block";
+  $("loginPin").value = "";
+  $("lockMsg").textContent = "";
   $("btnBioLogin").style.display = (bioAvailable && localStorage.getItem("ab_bio") === "1") ? "block" : "none";
-  $("loginPin").focus();
 }
 function lockApp() {
   const hasPin = !!localStorage.getItem("ab_pin");
   if (!hasPin) showSetupPin();
   else {
     showLoginPin();
-    if (bioAvailable && localStorage.getItem("ab_bio") === "1") setTimeout(() => $("btnBioLogin").click(), 250);
+    if (bioAvailable && localStorage.getItem("ab_bio") === "1") {
+      setTimeout(() => $("btnBioLogin").click(), 200);
+    }
   }
 }
 
@@ -338,6 +361,7 @@ $("btnForgot").onclick = () => {
 };
 $("btnLock").onclick = () => lockApp();
 
+// ─── Утилиты ───
 function b64(str) { const b = new TextEncoder().encode(str); let s = ""; for (let i=0;i<b.length;i++) s += String.fromCharCode(b[i]); return btoa(s); }
 function ab2b64(buf) { const b = new Uint8Array(buf); let s = "", c = 0x8000; for (let i=0;i<b.length;i+=c) s += String.fromCharCode.apply(null, b.subarray(i,i+c)); return btoa(s); }
 function clean(p) {
@@ -346,9 +370,25 @@ function clean(p) {
   return p;
 }
 
+let jszipLoading = null;
+function loadJSZip() {
+  if (typeof JSZip !== "undefined") return Promise.resolve();
+  if (jszipLoading) return jszipLoading;
+  jszipLoading = new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = "https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js";
+    s.onload = () => resolve();
+    s.onerror = () => { jszipLoading = null; reject(new Error("Нет интернета для загрузки JSZip")); };
+    document.head.appendChild(s);
+  });
+  return jszipLoading;
+}
+
 $("files").onchange = async e => {
   for (const f of Array.from(e.target.files || [])) {
     if (f.name.toLowerCase().endsWith(".zip")) {
+      try { await loadJSZip(); }
+      catch (err) { $("status").textContent = "❌ " + err.message; continue; }
       const zip = await JSZip.loadAsync(await f.arrayBuffer());
       let items = [];
       for (const [n, zf] of Object.entries(zip.files)) {
@@ -393,116 +433,7 @@ async function gh(path, opts={}) {
   return res.status === 204 ? null : res.json();
 }
 
-// ─── ПОЛНОСТЬЮ ИСПРАВЛЕННЫЙ УНИВЕРСАЛЬНЫЙ WORKFLOW ───
-const WF = `name: Build App
-on:
-  push: { branches: ["main"] }
-  workflow_dispatch:
-permissions: { contents: write }
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: true }
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - uses: actions/setup-java@v4
-        with: { distribution: "temurin", java-version: "21" }
-      - uses: android-actions/setup-android@v4
-      - run: yes | sdkmanager --licenses > /dev/null || true
-
-      - name: Ensure keystore
-        run: |
-          if [ ! -f release.keystore ]; then
-            keytool -genkeypair -v -keystore release.keystore -alias key0 -keyalg RSA -keysize 2048 -validity 10000 -storepass "keystore_pass_2024" -keypass "keystore_pass_2024" -dname "CN=App, OU=Dev, O=Dev, L=City, S=State, C=US"
-            git config user.name "github-actions"
-            git config user.email "actions@github.com"
-            git add release.keystore
-            git commit -m "Add release keystore [skip ci]" || true
-            git push || true
-          fi
-
-      - name: Config
-        run: |
-          node -e '
-            const fs=require("fs");
-            let c={appName:"App",appId:"com.app.id",apkName:"app.apk",buildType:"apk"};
-            try{Object.assign(c,JSON.parse(fs.readFileSync("builder-config.json","utf8")))}catch(e){}
-            c.apkName=(c.apkName||"app.apk").replace(/[^a-zA-Z0-9._-]/g,"_");
-            fs.writeFileSync("capacitor.config.json",JSON.stringify({appId:c.appId,appName:c.appName,webDir:"www"}));
-            fs.appendFileSync(process.env.GITHUB_ENV,"APK="+c.apkName+"\\nNAME="+c.appName+"\\nAPP_ID="+c.appId+"\\nBTYPE="+c.buildType+"\\n");
-          '
-
-      - name: Build
-        run: |
-          mkdir -p _apk_build/www
-          rsync -a --exclude='_apk_build' --exclude='.git' --exclude='.github' --exclude='*.apk' --exclude='*.aab' --exclude='release.keystore' --exclude='builder-config.json' ./ _apk_build/www/
-          cp capacitor.config.json _apk_build/
-          cp release.keystore _apk_build/
-          cd _apk_build
-          echo '{"name":"app","private":true}' > package.json
-          npm i @capacitor/core @capacitor/cli @capacitor/android
-          npx cap add android
-          npx cap sync android
-          cd android
-
-          sed -i 's|distributionUrl=.*|distributionUrl=https\\://services.gradle.org/distributions/gradle-8.11.1-all.zip|' gradle/wrapper/gradle-wrapper.properties
-
-          node -e '
-            const fs = require("fs");
-            const p = "build.gradle";
-            let src = fs.readFileSync(p, "utf8");
-            src = src.replace(/com.android.tools.build:gradle:[0-9.]+/g, "com.android.tools.build:gradle:8.9.1");
-            fs.writeFileSync(p, src);
-          '
-
-          node -e '
-            const fs = require("fs");
-            const p = "variables.gradle";
-            let src = fs.readFileSync(p, "utf8");
-            src = src.replace(/compileSdkVersion\s*=\s*\d+/g, "compileSdkVersion = 36");
-            src = src.replace(/targetSdkVersion\s*=\s*\d+/g, "targetSdkVersion = 36");
-            src = src.replace(/minSdkVersion\s*=\s*\d+/g, "minSdkVersion = 24");
-            fs.writeFileSync(p, src);
-          '
-
-          VERSION_CODE=\${{ github.run_number }}
-          VERSION_NAME="1.0.\${{ github.run_number }}"
-
-          cat > app/build.gradle << EOF
-          apply plugin: 'com.android.application'
-
-          android {
-              namespace "$APP_ID"
-              compileSdk 36
-
-              defaultConfig {
-                  applicationId "$APP_ID"
-                  minSdk 23
-                  targetSdk 36
-                  versionCode $VERSION_CODE
-                  versionName "$VERSION_NAME"
-              }
-
-              signingConfigs {
-                  release {
-                      storeFile file("../../release.keystore")
-                      storePassword "keystore_pass_2024"
-                      keyAlias "key0"
-                      keyPassword "keystore_pass_2024"
-                  }
-              }
-
-              buildTypes {
-                  release {
-                      signingConfig signingConfigs.release
-                      minifyEnabled false
-                  }
-              }
-
-              compileOptions {
-                  sourceCompatibility JavaVersion.VERSION_21
+// ─── ИСПРАВЛЕННЫЙ ШАБЛОН ДЛЯ БУДУЩИХ ПРОЕКТОВ ───
 const WF = `name: Build App
 on:
   push: { branches: ["main"] }
@@ -580,7 +511,7 @@ jobs:
             let src = fs.readFileSync(p, "utf8");
             src = src.replace(/compileSdkVersion\s*=\s*\d+/g, "compileSdkVersion = 36");
             src = src.replace(/targetSdkVersion\s*=\s*\d+/g, "targetSdkVersion = 36");
-            src = src.replace(/minSdkVersion\s*=\s*\d+/g, "minSdkVersion = 23");
+            src = src.replace(/minSdkVersion\s*=\s*\d+/g, "minSdkVersion = 24");
             fs.writeFileSync(p, src);
           '
 
@@ -748,14 +679,21 @@ $("go").onclick = async () => {
   }
 };
 
-window.addEventListener("load", async () => {
-  try {
-    await checkBio();
-  } catch (e) {
-    console.warn("Biometric check failed:", e);
-    bioAvailable = false;
+// ─── Запуск экрана блокировки СРАЗУ (без ожидания сети) ───
+lockApp();
+checkBio().then(() => {
+  const hasPin = !!localStorage.getItem("ab_pin");
+  if (!hasPin) {
+    if ($("setupArea").style.display !== "none") {
+      $("bioCheckRow").style.display = bioAvailable ? "flex" : "none";
+    }
+  } else {
+    if ($("loginArea").style.display !== "none") {
+      const showBio = bioAvailable && localStorage.getItem("ab_bio") === "1";
+      $("btnBioLogin").style.display = showBio ? "block" : "none";
+      if (showBio) $("btnBioLogin").click();
+    }
   }
-  lockApp();
 });
 </script>
 </body>
