@@ -68,8 +68,31 @@ jobs:
           npx cap sync android
           cd android
 
+          # 1. Принудительно обновляем Gradle до версии 8.11.1
+          sed -i 's|distributionUrl=.*|distributionUrl=https\\://services.gradle.org/distributions/gradle-8.11.1-all.zip|' gradle/wrapper/gradle-wrapper.properties
+
+          # 2. Принудительно обновляем Android Gradle Plugin до 8.7.2
+          node -e '
+            const fs = require("fs");
+            const p = "build.gradle";
+            let src = fs.readFileSync(p, "utf8");
+            src = src.replace(/com.android.tools.build:gradle:[0-9.]+/g, "com.android.tools.build:gradle:8.7.2");
+            fs.writeFileSync(p, src);
+          '
+
+          # 3. Устанавливаем compileSdk и targetSdk равными 35
+          node -e '
+            const fs = require("fs");
+            const p = "variables.gradle";
+            let src = fs.readFileSync(p, "utf8");
+            src = src.replace(/compileSdkVersion\s*=\s*\d+/g, "compileSdkVersion = 35");
+            src = src.replace(/targetSdkVersion\s*=\s*\d+/g, "targetSdkVersion = 35");
+            src = src.replace(/minSdkVersion\s*=\s*\d+/g, "minSdkVersion = 23");
+            fs.writeFileSync(p, src);
+          '
+
+          # 4. Полностью перезаписываем app/build.gradle с правильными настройками
           APP_ID="com.rimermike06.builder"
-          APP_NAME="APK Сборщик"
 
           cat > app/build.gradle << EOF
           apply plugin: 'com.android.application'
@@ -80,8 +103,8 @@ jobs:
 
               defaultConfig {
                   applicationId "$APP_ID"
-                  minSdkVersion 23
-                  targetSdkVersion 35
+                  minSdk 23
+                  targetSdk 35
                   versionCode 1
                   versionName "1.0"
               }
