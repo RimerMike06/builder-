@@ -14,7 +14,7 @@
   .box { max-width: 480px; margin: 0 auto; }
   h1 { font-size: 22px; color: #7cc4ff; text-align: center; margin: 0 0 16px; }
   label { display: block; font-size: 12px; color: #8aa8c5; margin: 12px 0 4px; }
-  input, textarea {
+  input, textarea, select {
     width: 100%; padding: 12px;
     background: #081729; color: #fff; border: 1px solid #254b75;
     border-radius: 10px; font-size: 14px;
@@ -41,8 +41,6 @@
     font-size: 13px; font-weight: normal; margin-top: 6px;
   }
   .footer { text-align: center; margin-top: 20px; }
-
-  /* Экран блокировки */
   #lockScreen {
     position: fixed; inset: 0; background: #0a1425;
     display: flex; align-items: center; justify-content: center;
@@ -59,23 +57,17 @@
   .lock-desc { color: #a9c4e0; font-size: 13px; line-height: 1.45; margin: 8px 0 14px; }
   .lock-input { text-align: center; font-size: 22px; letter-spacing: 8px; font-weight: bold; margin-top: 8px; }
   .lock-msg { color: #ff9aa5; font-size: 13px; min-height: 18px; margin-top: 8px; }
-  .check-row {
-    display: flex; align-items: center; justify-content: center; gap: 8px;
-    margin-top: 12px; font-size: 13px; color: #a9c4e0;
-  }
+  .check-row { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 12px; font-size: 13px; color: #a9c4e0; }
   .check-row input { width: auto; }
 </style>
 </head>
 <body>
 
-<!-- Экран блокировки / настройки PIN -->
 <div id="lockScreen">
   <div class="lock-box">
     <div class="lock-icon" id="lockIcon">🔐</div>
     <h2 id="lockTitle">Защита приложения</h2>
     <div class="lock-desc" id="lockDesc"></div>
-
-    <!-- Первичная настройка PIN -->
     <div id="setupArea" style="display:none;">
       <input id="newPin" class="lock-input" type="password" inputmode="numeric" maxlength="4" placeholder="••••">
       <input id="newPin2" class="lock-input" type="password" inputmode="numeric" maxlength="4" placeholder="••••" style="margin-top:10px;">
@@ -85,20 +77,16 @@
       </div>
       <button id="btnSavePin" class="primary ok">Сохранить PIN и войти</button>
     </div>
-
-    <!-- Ввод PIN -->
     <div id="loginArea" style="display:none;">
       <input id="loginPin" class="lock-input" type="password" inputmode="numeric" maxlength="4" placeholder="••••">
       <button id="btnLoginPin" class="primary">Войти по PIN</button>
       <button id="btnBioLogin" class="primary" style="display:none;">👆 Войти по отпечатку</button>
       <button id="btnForgot" class="link-btn">Забыли PIN-код?</button>
     </div>
-
     <div class="lock-msg" id="lockMsg"></div>
   </div>
 </div>
 
-<!-- Основной экран -->
 <div class="box" id="appScreen" style="display:none;">
   <h1>🛠 APK Сборщик</h1>
 
@@ -108,15 +96,21 @@
   <label>2. Название проекта (латиницей)</label>
   <input id="proj" type="text" placeholder="mygame">
 
-  <label>3. Файлы проекта (ZIP/HTML)</label>
+  <label>3. Формат сборки</label>
+  <select id="buildType">
+    <option value="apk">APK (RuStore / установка напрямую)</option>
+    <option value="aab">AAB (Google Play)</option>
+  </select>
+
+  <label>4. Файлы проекта (ZIP/HTML)</label>
   <input id="files" type="file" multiple>
 
   <label>…или вставь код index.html текстом</label>
   <textarea id="code" placeholder="<!doctype html>..."></textarea>
 
-  <button id="go" class="primary">🚀 Собрать APK</button>
+  <button id="go" class="primary">🚀 Собрать</button>
   <div id="status"></div>
-  <a id="dl" target="_blank">⬇️ Скачать и установить APK</a>
+  <a id="dl" target="_blank">⬇️ Скачать</a>
 
   <div class="footer">
     <button id="btnLock" class="link-btn">🔒 Заблокировать сейчас</button>
@@ -127,161 +121,89 @@
 const $ = id => document.getElementById(id);
 let fileList = [];
 
-// ─── Автосохранение полей ───
-["token","proj"].forEach(k => {
+["token","proj","buildType"].forEach(k => {
   const v = localStorage.getItem("ab_"+k);
   if (v) $(k).value = v;
   $(k).oninput = () => localStorage.setItem("ab_"+k, $(k).value.trim());
 });
 
-// ─── Нативный плагин биометрии ───
 const isNative = !!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform());
 let Bio = null;
 if (window.Capacitor) {
   try {
-    if (Capacitor.registerPlugin) {
-      Bio = Capacitor.registerPlugin("BiometricAuth");
-    } else if (Capacitor.Plugins && Capacitor.Plugins.BiometricAuth) {
-      Bio = Capacitor.Plugins.BiometricAuth;
-    }
+    if (Capacitor.registerPlugin) Bio = Capacitor.registerPlugin("BiometricAuth");
+    else if (Capacitor.Plugins && Capacitor.Plugins.BiometricAuth) Bio = Capacitor.Plugins.BiometricAuth;
   } catch (e) { Bio = null; }
 }
 let bioAvailable = false;
 
 async function checkBio() {
   if (!isNative || !Bio) { bioAvailable = false; return; }
-  try {
-    const res = await Bio.isAvailable();
-    bioAvailable = !!(res && res.available);
-  } catch (e) {
-    bioAvailable = false;
-  }
+  try { const res = await Bio.isAvailable(); bioAvailable = !!(res && res.available); }
+  catch (e) { bioAvailable = false; }
 }
-
 async function nativeBioAuth() {
   if (!isNative || !Bio) throw new Error("Нативная биометрия недоступна");
-  return await Bio.authenticate({
-    title: "Вход в APK Сборщик",
-    subtitle: "Приложите палец или введите пароль устройства"
-  });
+  return await Bio.authenticate({ title: "Вход в APK Сборщик", subtitle: "Приложите палец или введите пароль устройства" });
 }
 
-// ─── Логика экрана блокировки ───
-function showApp() {
-  $("lockScreen").style.display = "none";
-  $("appScreen").style.display = "block";
-}
-
+function showApp() { $("lockScreen").style.display = "none"; $("appScreen").style.display = "block"; }
 function showSetupPin() {
-  $("lockScreen").style.display = "flex";
-  $("appScreen").style.display = "none";
-  $("lockIcon").textContent = "🔐";
-  $("lockTitle").textContent = "Создайте PIN-код";
-  $("lockDesc").textContent = "Придумайте 4-значный PIN-код. Он будет запрашиваться при каждом запуске приложения.";
-  $("setupArea").style.display = "block";
-  $("loginArea").style.display = "none";
-  $("newPin").value = "";
-  $("newPin2").value = "";
-  $("lockMsg").textContent = "";
+  $("lockScreen").style.display = "flex"; $("appScreen").style.display = "none";
+  $("lockIcon").textContent = "🔐"; $("lockTitle").textContent = "Создайте PIN-код";
+  $("lockDesc").textContent = "Придумайте 4-значный PIN-код. Он будет запрашиваться при каждом запуске.";
+  $("setupArea").style.display = "block"; $("loginArea").style.display = "none";
+  $("newPin").value = ""; $("newPin2").value = ""; $("lockMsg").textContent = "";
   $("bioCheckRow").style.display = bioAvailable ? "flex" : "none";
   $("newPin").focus();
 }
-
 function showLoginPin() {
-  $("lockScreen").style.display = "flex";
-  $("appScreen").style.display = "none";
-  $("lockIcon").textContent = "🔒";
-  $("lockTitle").textContent = "Введите PIN-код";
+  $("lockScreen").style.display = "flex"; $("appScreen").style.display = "none";
+  $("lockIcon").textContent = "🔒"; $("lockTitle").textContent = "Введите PIN-код";
   $("lockDesc").textContent = "Введите ваш 4-значный PIN-код, чтобы открыть приложение.";
-  $("setupArea").style.display = "none";
-  $("loginArea").style.display = "block";
-  $("loginPin").value = "";
-  $("lockMsg").textContent = "";
+  $("setupArea").style.display = "none"; $("loginArea").style.display = "block";
+  $("loginPin").value = ""; $("lockMsg").textContent = "";
   $("btnBioLogin").style.display = (bioAvailable && localStorage.getItem("ab_bio") === "1") ? "block" : "none";
   $("loginPin").focus();
 }
-
 function lockApp() {
   const hasPin = !!localStorage.getItem("ab_pin");
-  if (!hasPin) {
-    showSetupPin();
-  } else {
+  if (!hasPin) showSetupPin();
+  else {
     showLoginPin();
-    // Если включён отпечаток — сразу пробуем вызвать системное окно
-    if (bioAvailable && localStorage.getItem("ab_bio") === "1") {
-      setTimeout(() => {
-        $("btnBioLogin").click();
-      }, 250);
-    }
+    if (bioAvailable && localStorage.getItem("ab_bio") === "1") setTimeout(() => $("btnBioLogin").click(), 250);
   }
 }
 
 $("btnSavePin").onclick = () => {
-  const p1 = $("newPin").value.trim();
-  const p2 = $("newPin2").value.trim();
+  const p1 = $("newPin").value.trim(), p2 = $("newPin2").value.trim();
   $("lockMsg").textContent = "";
-  if (!/^\d{4}$/.test(p1)) {
-    $("lockMsg").textContent = "PIN должен состоять ровно из 4 цифр";
-    return;
-  }
-  if (p1 !== p2) {
-    $("lockMsg").textContent = "PIN-коды не совпадают";
-    return;
-  }
+  if (!/^\d{4}$/.test(p1)) { $("lockMsg").textContent = "PIN должен состоять ровно из 4 цифр"; return; }
+  if (p1 !== p2) { $("lockMsg").textContent = "PIN-коды не совпадают"; return; }
   localStorage.setItem("ab_pin", p1);
-  const useBio = bioAvailable && $("useBioCheck").checked;
-  localStorage.setItem("ab_bio", useBio ? "1" : "0");
-  $("lockMsg").textContent = "";
+  localStorage.setItem("ab_bio", (bioAvailable && $("useBioCheck").checked) ? "1" : "0");
   showApp();
 };
-
 $("btnLoginPin").onclick = () => {
-  const pin = $("loginPin").value.trim();
-  const saved = localStorage.getItem("ab_pin");
-  if (!/^\d{4}$/.test(pin)) {
-    $("lockMsg").textContent = "Введите 4 цифры PIN-кода";
-    return;
-  }
-  if (pin === saved) {
-    showApp();
-  } else {
-    $("lockMsg").textContent = "Неверный PIN-код. Попробуйте ещё раз.";
-    $("loginPin").value = "";
-  }
+  const pin = $("loginPin").value.trim(), saved = localStorage.getItem("ab_pin");
+  if (!/^\d{4}$/.test(pin)) { $("lockMsg").textContent = "Введите 4 цифры PIN-кода"; return; }
+  if (pin === saved) showApp();
+  else { $("lockMsg").textContent = "Неверный PIN-код. Попробуйте ещё раз."; $("loginPin").value = ""; }
 };
-
 $("btnBioLogin").onclick = async () => {
   $("lockMsg").textContent = "";
-  try {
-    await nativeBioAuth();
-    showApp();
-  } catch (e) {
-    $("lockMsg").textContent = "Отпечаток не сработал. Введите PIN-код ниже.";
-    $("loginPin").focus();
-  }
+  try { await nativeBioAuth(); showApp(); }
+  catch (e) { $("lockMsg").textContent = "Отпечаток не сработал. Введите PIN-код ниже."; $("loginPin").focus(); }
 };
-
 $("btnForgot").onclick = () => {
-  if (confirm("Сбросить PIN-код и задать новый? Токен GitHub и настройки сохранятся.")) {
-    localStorage.removeItem("ab_pin");
-    localStorage.removeItem("ab_bio");
-    showSetupPin();
+  if (confirm("Сбросить PIN-код и задать новый? Токен GitHub сохранится.")) {
+    localStorage.removeItem("ab_pin"); localStorage.removeItem("ab_bio"); showSetupPin();
   }
 };
-
 $("btnLock").onclick = () => lockApp();
 
-// ─── Утилиты файлов ───
-function b64(str) {
-  const b = new TextEncoder().encode(str);
-  let s = ""; for (let i=0;i<b.length;i++) s += String.fromCharCode(b[i]);
-  return btoa(s);
-}
-function ab2b64(buf) {
-  const b = new Uint8Array(buf); let s = "", c = 0x8000;
-  for (let i=0;i<b.length;i+=c) s += String.fromCharCode.apply(null, b.subarray(i,i+c));
-  return btoa(s);
-}
+function b64(str) { const b = new TextEncoder().encode(str); let s = ""; for (let i=0;i<b.length;i++) s += String.fromCharCode(b[i]); return btoa(s); }
+function ab2b64(buf) { const b = new Uint8Array(buf); let s = "", c = 0x8000; for (let i=0;i<b.length;i+=c) s += String.fromCharCode.apply(null, b.subarray(i,i+c)); return btoa(s); }
 function clean(p) {
   p = p.replace(/\\/g,"/").replace(/^\.\//,"").replace(/^\/+/,"");
   if (!p || p.includes("../") || p.startsWith("__MACOSX/") || p.endsWith(".DS_Store") || p.startsWith(".github/") || p.startsWith("_apk_build/")) return null;
@@ -334,8 +256,7 @@ async function gh(path, opts={}) {
   return res.status === 204 ? null : res.json();
 }
 
-// ─── Универсальный workflow ───
-const WF = `name: Build APK
+const WF = `name: Build App
 on:
   push: { branches: ["main"] }
   workflow_dispatch:
@@ -345,49 +266,80 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with: { persist-credentials: true }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - uses: actions/setup-java@v4
         with: { distribution: "temurin", java-version: "21" }
       - uses: android-actions/setup-android@v4
       - run: yes | sdkmanager --licenses > /dev/null || true
+
+      - name: Ensure keystore
+        run: |
+          if [ ! -f release.keystore ]; then
+            keytool -genkeypair -v -keystore release.keystore -alias key0 -keyalg RSA -keysize 2048 -validity 10000 -storepass "keystore_pass_2024" -keypass "keystore_pass_2024" -dname "CN=App, OU=Dev, O=Dev, L=City, S=State, C=US"
+            git config user.name "github-actions"
+            git config user.email "actions@github.com"
+            git add release.keystore
+            git commit -m "Add release keystore [skip ci]" || true
+            git push || true
+          fi
+
       - name: Config
         run: |
           node -e '
             const fs=require("fs");
-            let c={appName:"App",appId:"com.app.id",apkName:"app.apk"};
+            let c={appName:"App",appId:"com.app.id",apkName:"app.apk",buildType:"apk"};
             try{Object.assign(c,JSON.parse(fs.readFileSync("builder-config.json","utf8")))}catch(e){}
             c.apkName=(c.apkName||"app.apk").replace(/[^a-zA-Z0-9._-]/g,"_");
             fs.writeFileSync("capacitor.config.json",JSON.stringify({appId:c.appId,appName:c.appName,webDir:"www"}));
-            fs.appendFileSync(process.env.GITHUB_ENV,"APK="+c.apkName+"\\nNAME="+c.appName+"\\n");
+            fs.appendFileSync(process.env.GITHUB_ENV,"APK="+c.apkName+"\\nNAME="+c.appName+"\\nBTYPE="+c.buildType+"\\n");
           '
+
       - name: Build
         run: |
           mkdir -p _apk_build/www
-          rsync -a --exclude='_apk_build' --exclude='.git' --exclude='.github' --exclude='*.apk' --exclude='builder-config.json' ./ _apk_build/www/
+          rsync -a --exclude='_apk_build' --exclude='.git' --exclude='.github' --exclude='*.apk' --exclude='*.aab' --exclude='release.keystore' --exclude='builder-config.json' ./ _apk_build/www/
           cp capacitor.config.json _apk_build/
+          cp release.keystore _apk_build/
           cd _apk_build
           echo '{"name":"app","private":true}' > package.json
           npm i @capacitor/core @capacitor/cli @capacitor/android
           npx cap add android
           npx cap sync android
           cd android
-          ./gradlew assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk "../../$APK"
+
+          perl -0pi -e 's/(signingConfigs\\s*\\{)/$1\\n        release {\\n            storeFile file("..\\/..\\/release.keystore")\\n            storePassword "keystore_pass_2024"\\n            keyAlias "key0"\\n            keyPassword "keystore_pass_2024"\\n        }/s' app/build.gradle
+          perl -0pi -e 's/(buildTypes\\s*\\{.*?release\\s*\\{)/$1\\n            signingConfig signingConfigs.release/s' app/build.gradle
+
+          sed -i "s/versionCode 1/versionCode \${{ github.run_number }}/" app/build.gradle
+          sed -i "s/versionName \\"1.0\\"/versionName \\"1.0.\${{ github.run_number }}\\"/" app/build.gradle
+
+          chmod +x gradlew
+          if [ "\$BTYPE" = "aab" ]; then
+            ./gradlew bundleRelease
+            cp app/build/outputs/bundle/release/app-release.aab "../../\${APK%.apk}.aab"
+            echo "OUT=\${APK%.apk}.aab" >> \$GITHUB_ENV
+          else
+            ./gradlew assembleRelease
+            cp app/build/outputs/apk/release/app-release.apk "../../\$APK"
+            echo "OUT=\$APK" >> \$GITHUB_ENV
+          fi
+
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.\${{ github.run_number }}
           name: \${{ env.NAME }} v1.0.\${{ github.run_number }}
-          files: \${{ env.APK }}
+          files: \${{ env.OUT }}
 `;
 
 $("go").onclick = async () => {
   const st = $("status"), btn = $("go"), dl = $("dl");
-  dl.style.display = "none";
-  btn.disabled = true;
+  dl.style.display = "none"; btn.disabled = true;
   try {
     const token = $("token").value.trim();
     let proj = $("proj").value.trim().toLowerCase().replace(/[^a-z0-9-_]/g, "");
+    const btype = $("buildType").value;
     if (!token || !proj) throw new Error("Заполни токен и название проекта");
 
     if ($("code").value.trim()) {
@@ -411,7 +363,12 @@ $("go").onclick = async () => {
       info = await gh(`/repos/${owner}/${proj}`);
     }
     const branch = info.default_branch || "main";
-    const cfg = { appName: proj, appId: "com." + owner.toLowerCase() + "." + proj.replace(/[^a-z0-9]/g, ""), apkName: proj + ".apk" };
+    const cfg = {
+      appName: proj,
+      appId: "com." + owner.toLowerCase() + "." + proj.replace(/[^a-z0-9]/g, ""),
+      apkName: proj + (btype === "aab" ? ".aab" : ".apk"),
+      buildType: btype
+    };
     const all = [...fileList, { path: "builder-config.json", b64: b64(JSON.stringify(cfg)) }];
 
     st.textContent = "⏳ Загружаю файлы...";
@@ -426,10 +383,10 @@ $("go").onclick = async () => {
     tree.push({ path: ".github/workflows/build-apk.yml", mode: "100644", type: "blob", sha: wfBlob.sha });
 
     const newTree = await gh(`/repos/${owner}/${proj}/git/trees`, { method: "POST", body: JSON.stringify({ base_tree: baseCommit.tree.sha, tree }) });
-    const newCommit = await gh(`/repos/${owner}/${proj}/git/commits`, { method: "POST", body: JSON.stringify({ message: "Сборка APK", tree: newTree.sha, parents: [ref.object.sha] }) });
+    const newCommit = await gh(`/repos/${owner}/${proj}/git/commits`, { method: "POST", body: JSON.stringify({ message: "Сборка " + btype.toUpperCase(), tree: newTree.sha, parents: [ref.object.sha] }) });
     await gh(`/repos/${owner}/${proj}/git/refs/heads/${branch}`, { method: "PATCH", body: JSON.stringify({ sha: newCommit.sha }) });
 
-    st.textContent = "⏳ GitHub собирает APK (2–3 минуты)...";
+    st.textContent = "⏳ GitHub собирает " + btype.toUpperCase() + " (2–3 минуты)...";
     const t0 = Date.now();
     const timer = setInterval(async () => {
       try {
@@ -440,15 +397,15 @@ $("go").onclick = async () => {
           clearInterval(timer);
           if (run.conclusion === "success") {
             const rels = await gh(`/repos/${owner}/${proj}/releases?per_page=3`);
-            const rel = rels.find(r => (r.assets || []).some(a => a.name.endsWith(".apk")));
+            const rel = rels.find(r => (r.assets || []).some(a => a.name.endsWith(".apk") || a.name.endsWith(".aab")));
             if (rel) {
-              const apk = rel.assets.find(a => a.name.endsWith(".apk"));
-              dl.href = apk.browser_download_url;
-              dl.textContent = `⬇️ Скачать ${apk.name} (${(apk.size/1024/1024).toFixed(1)} МБ)`;
+              const asset = rel.assets.find(a => a.name.endsWith(btype === "aab" ? ".aab" : ".apk")) || rel.assets[0];
+              dl.href = asset.browser_download_url;
+              dl.textContent = `⬇️ Скачать ${asset.name} (${(asset.size/1024/1024).toFixed(1)} МБ)`;
               dl.style.display = "block";
               st.textContent = "✅ Готово!";
             } else {
-              st.textContent = "Сборка прошла, но APK ещё не появился — подожди 5 сек и нажми ещё раз.";
+              st.textContent = "Сборка прошла, но файл ещё не появился — подожди 5 сек и нажми ещё раз.";
             }
           } else {
             st.innerHTML = `❌ Ошибка сборки. <a href="${run.html_url}" target="_blank" style="color:#7cc4ff">Открыть лог</a>`;
@@ -465,11 +422,7 @@ $("go").onclick = async () => {
   }
 };
 
-// ─── Инициализация при старте ───
-window.addEventListener("load", async () => {
-  await checkBio();
-  lockApp();
-});
+window.addEventListener("load", async () => { await checkBio(); lockApp(); });
 </script>
 </body>
 </html>
