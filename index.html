@@ -41,6 +41,33 @@
     font-size: 13px; font-weight: normal; margin-top: 6px;
   }
   .footer { text-align: center; margin-top: 20px; }
+
+  .input-wrap { position: relative; }
+  .input-wrap input, .input-wrap textarea { padding-right: 46px; }
+  .input-btn {
+    position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+    width: 38px; height: 38px; padding: 0; margin: 0;
+    background: #17365c; border: 1px solid #2a5587; border-radius: 9px;
+    color: #cfe4ff; font-size: 17px; line-height: 1; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .input-wrap textarea + .input-btn { top: 22px; transform: none; }
+  .input-btn:active { transform: translateY(-50%) scale(0.94); }
+  .input-wrap textarea + .input-btn:active { transform: scale(0.94); }
+  .muted { color: #7a97b3; font-size: 12px; margin-top: 6px; }
+
+  /* Строка с названием проекта + кнопка Новый */
+  .proj-row { display: flex; gap: 8px; align-items: center; }
+  .proj-row input { flex: 1; min-width: 0; }
+  .proj-new-btn {
+    width: auto; margin: 0; padding: 12px 12px; font-size: 13px;
+    background: #17365c; border: 1px solid #2a5587; color: #cfe4ff;
+    border-radius: 10px; white-space: nowrap; font-weight: 600;
+    flex-shrink: 0; -webkit-tap-highlight-color: transparent;
+  }
+  .proj-new-btn:active { transform: scale(0.96); }
+
   #lockScreen {
     position: fixed; inset: 0; background: #0a1425;
     display: flex; align-items: center; justify-content: center;
@@ -91,10 +118,19 @@
   <h1>🛠 APK Сборщик</h1>
 
   <label>1. Токен GitHub (ghp_...)</label>
-  <input id="token" type="password" placeholder="ghp_...">
+  <div class="input-wrap">
+    <input id="token" type="password" placeholder="ghp_..." autocomplete="off">
+    <button id="btnLockToken" class="input-btn" type="button" title="Заблокировать токен">🔒</button>
+  </div>
 
   <label>2. Название проекта (латиницей)</label>
-  <input id="proj" type="text" placeholder="mygame">
+  <select id="projSelect" style="margin-bottom:8px;">
+    <option value="">— Выбрать сохранённый проект —</option>
+  </select>
+  <div class="proj-row">
+    <input id="proj" type="text" placeholder="mygame">
+    <button id="btnNewProject" class="proj-new-btn" type="button" title="Новый проект">➕ Новый</button>
+  </div>
 
   <label>3. Формат сборки</label>
   <select id="buildType">
@@ -103,10 +139,17 @@
   </select>
 
   <label>4. Файлы проекта (ZIP/HTML)</label>
-  <input id="files" type="file" multiple>
+  <div class="input-wrap">
+    <input id="files" type="file" multiple>
+    <button id="btnClearFiles" class="input-btn" type="button" title="Очистить выбранные файлы">✕</button>
+  </div>
+  <div id="filesInfo" class="muted">Файлы не выбраны</div>
 
   <label>…или вставь код index.html текстом</label>
-  <textarea id="code" placeholder="<!doctype html>..."></textarea>
+  <div class="input-wrap">
+    <textarea id="code" placeholder="<!doctype html>..."></textarea>
+    <button id="btnClearCode" class="input-btn" type="button" title="Очистить код">✕</button>
+  </div>
 
   <button id="go" class="primary">🚀 Собрать</button>
   <div id="status"></div>
@@ -121,12 +164,112 @@
 const $ = id => document.getElementById(id);
 let fileList = [];
 
-["token","proj","buildType"].forEach(k => {
-  const v = localStorage.getItem("ab_"+k);
-  if (v) $(k).value = v;
-  $(k).oninput = () => localStorage.setItem("ab_"+k, $(k).value.trim());
-});
+// ─── Токен и настройки ───
+const savedToken = localStorage.getItem("ab_token");
+if (savedToken) $("token").value = savedToken;
 
+$("token").oninput = () => {
+  if ($("token").readOnly) return;
+  localStorage.setItem("ab_token", $("token").value.trim());
+};
+
+const savedProj = localStorage.getItem("ab_proj");
+if (savedProj) $("proj").value = savedProj;
+$("proj").oninput = () => localStorage.setItem("ab_proj", $("proj").value.trim());
+
+const savedType = localStorage.getItem("ab_buildType");
+if (savedType) $("buildType").value = savedType;
+$("buildType").onchange = () => localStorage.setItem("ab_buildType", $("buildType").value);
+
+// ─── Замок токена ───
+const tokenEl = $("token"), lockBtn = $("btnLockToken");
+let tokenLocked = false;
+
+function applyTokenLock(locked) {
+  tokenLocked = locked;
+  tokenEl.readOnly = locked;
+  lockBtn.textContent = locked ? "🔒" : "🔓";
+  lockBtn.title = locked ? "Разблокировать токен" : "Заблокировать токен";
+  localStorage.setItem("ab_tokenLocked", locked ? "1" : "0");
+}
+function initTokenLock() {
+  const has = !!localStorage.getItem("ab_token");
+  const saved = localStorage.getItem("ab_tokenLocked");
+  applyTokenLock(has ? (saved !== "0") : false);
+}
+lockBtn.onclick = () => {
+  applyTokenLock(!tokenLocked);
+  if (!tokenLocked) tokenEl.focus();
+};
+initTokenLock();
+
+// ─── Сохранённые проекты ───
+function getProjects() {
+  try {
+    const a = JSON.parse(localStorage.getItem("ab_projects") || "[]");
+    return Array.isArray(a) ? a : [];
+  } catch { return []; }
+}
+function saveProjects(arr) { localStorage.setItem("ab_projects", JSON.stringify(arr)); }
+function renderProjectSelect(selected) {
+  const sel = $("projSelect");
+  const arr = getProjects();
+  sel.innerHTML = '<option value="">— Выбрать сохранённый проект —</option>';
+  arr.forEach(name => {
+    const o = document.createElement("option");
+    o.value = name; o.textContent = name;
+    sel.appendChild(o);
+  });
+  if (selected && arr.includes(selected)) sel.value = selected;
+}
+function addProject(name) {
+  name = (name || "").trim();
+  if (!name) return;
+  const arr = getProjects();
+  if (!arr.includes(name)) {
+    arr.push(name);
+    saveProjects(arr);
+    renderProjectSelect(name);
+  }
+}
+$("projSelect").onchange = () => {
+  const v = $("projSelect").value;
+  if (v) {
+    $("proj").value = v;
+    localStorage.setItem("ab_proj", v);
+  }
+};
+
+// Кнопка «➕ Новый проект»
+$("btnNewProject").onclick = () => {
+  $("proj").value = "";
+  $("projSelect").value = "";
+  localStorage.removeItem("ab_proj");
+  $("proj").focus();
+};
+
+renderProjectSelect(savedProj);
+if (savedProj) addProject(savedProj);
+
+// ─── Очистка файлов и кода ───
+function updateFilesInfo() {
+  $("filesInfo").textContent = fileList.length
+    ? ("Выбрано файлов: " + fileList.length)
+    : "Файлы не выбраны";
+}
+updateFilesInfo();
+
+$("btnClearFiles").onclick = () => {
+  fileList = [];
+  $("files").value = "";
+  updateFilesInfo();
+  $("status").textContent = "";
+};
+$("btnClearCode").onclick = () => {
+  $("code").value = "";
+};
+
+// ─── Биометрия ───
 const isNative = !!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform());
 let Bio = null;
 if (window.Capacitor) {
@@ -147,6 +290,7 @@ async function nativeBioAuth() {
   return await Bio.authenticate({ title: "Вход в APK Сборщик", subtitle: "Приложите палец или введите пароль устройства" });
 }
 
+// ─── Экран блокировки ───
 function showApp() { $("lockScreen").style.display = "none"; $("appScreen").style.display = "block"; }
 function showSetupPin() {
   $("lockScreen").style.display = "flex"; $("appScreen").style.display = "none";
@@ -202,6 +346,7 @@ $("btnForgot").onclick = () => {
 };
 $("btnLock").onclick = () => lockApp();
 
+// ─── Файлы ───
 function b64(str) { const b = new TextEncoder().encode(str); let s = ""; for (let i=0;i<b.length;i++) s += String.fromCharCode(b[i]); return btoa(s); }
 function ab2b64(buf) { const b = new Uint8Array(buf); let s = "", c = 0x8000; for (let i=0;i<b.length;i+=c) s += String.fromCharCode.apply(null, b.subarray(i,i+c)); return btoa(s); }
 function clean(p) {
@@ -235,9 +380,11 @@ $("files").onchange = async e => {
       fileList.push({path, b64: ab2b64(await f.arrayBuffer())});
     }
   }
-  $("status").textContent = "Файлов выбрано: " + fileList.length;
+  $("files").value = "";
+  updateFilesInfo();
 };
 
+// ─── GitHub API ───
 async function gh(path, opts={}) {
   const res = await fetch("https://api.github.com" + path, {
     ...opts,
@@ -256,6 +403,7 @@ async function gh(path, opts={}) {
   return res.status === 204 ? null : res.json();
 }
 
+// ─── Универсальный workflow ───
 const WF = `name: Build App
 on:
   push: { branches: ["main"] }
@@ -333,6 +481,7 @@ jobs:
           files: \${{ env.OUT }}
 `;
 
+// ─── Сборка ───
 $("go").onclick = async () => {
   const st = $("status"), btn = $("go"), dl = $("dl");
   dl.style.display = "none"; btn.disabled = true;
@@ -341,6 +490,8 @@ $("go").onclick = async () => {
     let proj = $("proj").value.trim().toLowerCase().replace(/[^a-z0-9-_]/g, "");
     const btype = $("buildType").value;
     if (!token || !proj) throw new Error("Заполни токен и название проекта");
+
+    addProject(proj);
 
     if ($("code").value.trim()) {
       fileList = fileList.filter(x => x.path !== "index.html");
