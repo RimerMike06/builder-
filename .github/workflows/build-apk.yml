@@ -1,4 +1,4 @@
-name: Build APK
+name: Build Builder APK
 
 on:
   push:
@@ -14,6 +14,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          persist-credentials: true
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -32,10 +34,22 @@ jobs:
       - name: Accept Android licenses
         run: yes | sdkmanager --licenses > /dev/null || true
 
-      - name: Build Builder APK
+      - name: Ensure release keystore
+        run: |
+          if [ ! -f release.keystore ]; then
+            keytool -genkeypair -v -keystore release.keystore -alias builder -keyalg RSA -keysize 2048 -validity 10000 -storepass "builder_pass_2024" -keypass "builder_pass_2024" -dname "CN=Builder, OU=Dev, O=Dev, L=City, S=State, C=US"
+            git config user.name "github-actions"
+            git config user.email "actions@github.com"
+            git add release.keystore
+            git commit -m "Add release keystore [skip ci]" || true
+            git push || true
+          fi
+
+      - name: Build release APK
         run: |
           mkdir -p _apk_build/www
           cp index.html _apk_build/www/
+          cp release.keystore _apk_build/
           cd _apk_build
 
           cat > package.json << 'EOF'
@@ -60,12 +74,10 @@ jobs:
 
           cd android
 
-          # 1. Добавляем библиотеку биометрии AndroidX
           if ! grep -q "androidx.biometric" app/build.gradle; then
             sed -i '/dependencies {/a\    implementation "androidx.biometric:biometric:1.1.0"' app/build.gradle
           fi
 
-          # 2. Находим MainActivity (Java или Kotlin) и определяем пакет
           MAIN_ACT=$(find app/src/main/java -name "MainActivity.java" | head -n 1)
           if [ -z "$MAIN_ACT" ]; then
             MAIN_KT=$(find app/src/main/java -name "MainActivity.kt" | head -n 1)
@@ -79,10 +91,8 @@ jobs:
           fi
           PKG_DIR=$(dirname "$MAIN_ACT")
 
-          # 3. Создаём нативный плагин биометрии
           cat > "$PKG_DIR/BiometricAuthPlugin.java" << EOF
           package $PKG;
-
           import androidx.biometric.BiometricManager;
           import androidx.biometric.BiometricPrompt;
           import androidx.core.content.ContextCompat;
@@ -96,27 +106,19 @@ jobs:
 
           @CapacitorPlugin(name = "BiometricAuth")
           public class BiometricAuthPlugin extends Plugin {
-
               @PluginMethod
               public void isAvailable(PluginCall call) {
                   BiometricManager bm = BiometricManager.from(getContext());
-                  int can = bm.canAuthenticate(
-                      BiometricManager.Authenticators.BIOMETRIC_STRONG |
-                      BiometricManager.Authenticators.DEVICE_CREDENTIAL
-                  );
+                  int can = bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
                   JSObject ret = new JSObject();
                   ret.put("available", can == BiometricManager.BIOMETRIC_SUCCESS);
                   ret.put("code", can);
                   call.resolve(ret);
               }
-
               @PluginMethod
               public void authenticate(PluginCall call) {
                   FragmentActivity activity = getActivity();
-                  if (activity == null) {
-                      call.reject("Activity not available");
-                      return;
-                  }
+                  if (activity == null) { call.reject("Activity not available"); return; }
                   Executor executor = ContextCompat.getMainExecutor(activity);
                   BiometricPrompt prompt = new BiometricPrompt(activity, executor,
                       new BiometricPrompt.AuthenticationCallback() {
@@ -133,34 +135,22 @@ jobs:
                               call.resolve(out);
                           }
                       });
-
                   BiometricPrompt.PromptInfo info = new BiometricPrompt.PromptInfo.Builder()
                       .setTitle(call.getString("title", "Вход в приложение"))
                       .setSubtitle(call.getString("subtitle", "Отпечаток пальца или пароль устройства"))
-                      .setAllowedAuthenticators(
-                          BiometricManager.Authenticators.BIOMETRIC_STRONG |
-                          BiometricManager.Authenticators.DEVICE_CREDENTIAL
-                      )
+                      .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG | BiometricManager.Authenticators.DEVICE_CREDENTIAL)
                       .build();
-
                   activity.runOnUiThread(() -> {
-                      try {
-                          prompt.authenticate(info);
-                      } catch (Exception e) {
-                          call.reject(e.getMessage());
-                      }
+                      try { prompt.authenticate(info); } catch (Exception e) { call.reject(e.getMessage()); }
                   });
               }
           }
           EOF
 
-          # 4. Полностью перезаписываем MainActivity.java с регистрацией плагина
           cat > "$MAIN_ACT" << EOF
           package $PKG;
-
           import android.os.Bundle;
           import com.getcapacitor.BridgeActivity;
-
           public class MainActivity extends BridgeActivity {
               @Override
               public void onCreate(Bundle savedInstanceState) {
@@ -170,11 +160,17 @@ jobs:
           }
           EOF
 
-          # 5. Собираем APK
-          chmod +x gradlew
-          ./gradlew assembleDebug
+          # Подпись release
+          perl -0pi -e 's/(signingConfigs\s*\{)/$1\n        release {\n            storeFile file("..\/..\/release.keystore")\n            storePassword "builder_pass_2024"\n            keyAlias "builder"\n            keyPassword "builder_pass_2024"\n        }/s' app/build.gradle
+          perl -0pi -e 's/(buildTypes\s*\{.*?release\s*\{)/$1\n            signingConfig signingConfigs.release/s' app/build.gradle
 
-          cp app/build/outputs/apk/debug/app-debug.apk ../../builder.apk
+          sed -i "s/versionCode 1/versionCode ${{ github.run_number }}/" app/build.gradle
+          sed -i "s/versionName \"1.0\"/versionName \"1.0.${{ github.run_number }}\"/" app/build.gradle
+
+          chmod +x gradlew
+          ./gradlew assembleRelease
+
+          cp app/build/outputs/apk/release/app-release.apk ../../builder.apk
 
       - name: Create Release with APK
         uses: softprops/action-gh-release@v2
