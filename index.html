@@ -748,7 +748,15 @@ $("go").onclick = async () => {
   }
 };
 
-window.addEventListener("load", async () => { await checkBio(); lockApp(); });
+window.addEventListener("load", async () => {
+  try {
+    await checkBio();
+  } catch (e) {
+    console.warn("Biometric check failed:", e);
+    bioAvailable = false;
+  }
+  lockApp();
+});
 </script>
 </body>
 </html>
