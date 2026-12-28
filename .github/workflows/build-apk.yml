@@ -27,20 +27,27 @@ jobs:
 
       - uses: android-actions/setup-android@v4
 
-      - run: yes | sdkmanager --licenses > /dev/null || true
-
-      - name: Ensure keystore
+      - name: Accept licenses and install SDK 36
         run: |
-          if [ ! -f release.keystore ]; then
-            keytool -genkeypair -v -keystore release.keystore -storetype PKCS12 -alias key0 -keyalg RSA -keysize 2048 -validity 10000 -storepass "keystore_pass_2024" -keypass "keystore_pass_2024" -dname "CN=App, OU=Dev, O=Dev, L=City, S=State, C=US"
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-36" "build-tools;35.0.0" "platform-tools" > /dev/null || true
+
+      - name: Ensure valid keystore
+        run: |
+          if ! keytool -list -keystore release.keystore -storepass "keystore_pass_2024" -alias key0 >/dev/null 2>&1; then
+            rm -f release.keystore
+            keytool -genkeypair -v -keystore release.keystore -storetype PKCS12 -alias key0 -keyalg RSA -keysize 2048 -validity 10000 -storepass "keystore_pass_2024" -keypass "keystore_pass_2024" -dname "CN=Builder, OU=Dev, O=Dev, L=City, S=State, C=US"
             git config user.name "github-actions"
             git config user.email "actions@github.com"
             git add release.keystore
-            git commit -m "Add release keystore [skip ci]" || true
+            git commit -m "Fix release keystore [skip ci]" || true
             git push || true
           fi
 
       - name: Build Builder APK
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: 1.0.${{ github.run_number }}
         run: |
           mkdir -p _apk_build/www
           cp index.html _apk_build/www/
@@ -68,10 +75,8 @@ jobs:
           npx cap sync android
           cd android
 
-          # 1. Обновляем Gradle до 8.11.1
-          sed -i 's|distributionUrl=.*|distributionUrl=https\\://services.gradle.org/distributions/gradle-8.11.1-all.zip|' gradle/wrapper/gradle-wrapper.properties
+          sed -i 's|distributionUrl=.*|distributionUrl=https\://services.gradle.org/distributions/gradle-8.11.1-all.zip|' gradle/wrapper/gradle-wrapper.properties
 
-          # 2. Обновляем AGP до 8.9.1
           node -e '
             const fs = require("fs");
             const p = "build.gradle";
@@ -80,7 +85,6 @@ jobs:
             fs.writeFileSync(p, src);
           '
 
-          # 3. Обновляем SDK до 36 в variables.gradle
           node -e '
             const fs = require("fs");
             const p = "variables.gradle";
@@ -91,7 +95,6 @@ jobs:
             fs.writeFileSync(p, src);
           '
 
-          # 4. Перезаписываем app/build.gradle с корректными настройками
           APP_ID="com.rimermike06.builder"
 
           cat > app/build.gradle << EOF
@@ -105,8 +108,8 @@ jobs:
                   applicationId "$APP_ID"
                   minSdk 23
                   targetSdk 36
-                  versionCode 1
-                  versionName "1.0"
+                  versionCode $VERSION_CODE
+                  versionName "$VERSION_NAME"
               }
 
               signingConfigs {
@@ -140,12 +143,106 @@ jobs:
           dependencies {
               implementation fileTree(include: ['*.jar'], dir: 'libs')
               implementation project(':capacitor-android')
+              if (findProject(':capacitor-cordova-android-plugins') != null) {
+                  implementation project(':capacitor-cordova-android-plugins')
+              }
               implementation "androidx.appcompat:appcompat:1.7.0"
               implementation "androidx.biometric:biometric:1.1.0"
-              implementation "androidx.core:core-splashscreen:1.2.0"
+              implementation "androidx.core:core-splashscreen:1.0.1"
           }
 
           apply from: 'capacitor.build.gradle'
+          EOF
+
+          PKG_DIR="app/src/main/java/com/rimermike06/builder"
+          mkdir -p "$PKG_DIR"
+
+          cat > "$PKG_DIR/BiometricAuthPlugin.java" << 'EOF'
+          package com.rimermike06.builder;
+
+          import androidx.biometric.BiometricManager;
+          import androidx.biometric.BiometricPrompt;
+          import androidx.core.content.ContextCompat;
+          import androidx.fragment.app.FragmentActivity;
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+          import java.util.concurrent.Executor;
+
+          @CapacitorPlugin(name = "BiometricAuth")
+          public class BiometricAuthPlugin extends Plugin {
+              @PluginMethod
+              public void isAvailable(PluginCall call) {
+                  BiometricManager bm = BiometricManager.from(getContext());
+                  int can = bm.canAuthenticate(
+                      BiometricManager.Authenticators.BIOMETRIC_STRONG |
+                      BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                  );
+                  JSObject ret = new JSObject();
+                  ret.put("available", can == BiometricManager.BIOMETRIC_SUCCESS);
+                  ret.put("code", can);
+                  call.resolve(ret);
+              }
+
+              @PluginMethod
+              public void authenticate(PluginCall call) {
+                  FragmentActivity activity = getActivity();
+                  if (activity == null) {
+                      call.reject("Activity not available");
+                      return;
+                  }
+                  Executor executor = ContextCompat.getMainExecutor(activity);
+                  BiometricPrompt prompt = new BiometricPrompt(activity, executor,
+                      new BiometricPrompt.AuthenticationCallback() {
+                          @Override
+                          public void onAuthenticationError(int code, CharSequence msg) {
+                              super.onAuthenticationError(code, msg);
+                              call.reject(msg.toString(), String.valueOf(code));
+                          }
+                          @Override
+                          public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult res) {
+                              super.onAuthenticationSucceeded(res);
+                              JSObject out = new JSObject();
+                              out.put("success", true);
+                              call.resolve(out);
+                          }
+                      });
+
+                  BiometricPrompt.PromptInfo info = new BiometricPrompt.PromptInfo.Builder()
+                      .setTitle(call.getString("title", "Вход в приложение"))
+                      .setSubtitle(call.getString("subtitle", "Отпечаток пальца или пароль устройства"))
+                      .setAllowedAuthenticators(
+                          BiometricManager.Authenticators.BIOMETRIC_STRONG |
+                          BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                      )
+                      .build();
+
+                  activity.runOnUiThread(() -> {
+                      try {
+                          prompt.authenticate(info);
+                      } catch (Exception e) {
+                          call.reject(e.getMessage());
+                      }
+                  });
+              }
+          }
+          EOF
+
+          cat > "$PKG_DIR/MainActivity.java" << 'EOF'
+          package com.rimermike06.builder;
+
+          import android.os.Bundle;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  registerPlugin(BiometricAuthPlugin.class);
+                  super.onCreate(savedInstanceState);
+              }
+          }
           EOF
 
           chmod +x gradlew
