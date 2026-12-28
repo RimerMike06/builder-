@@ -1,0 +1,145 @@
+name: Build APK
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Accept Android licenses
+        run: yes | sdkmanager --licenses > /dev/null || true
+
+      - name: Build Builder APK
+        run: |
+          mkdir -p _apk_build/www
+          cp index.html _apk_build/www/
+          cd _apk_build
+
+          cat > package.json << 'EOF'
+          {
+            "name": "builder-app",
+            "version": "1.0.0",
+            "private": true
+          }
+          EOF
+
+          cat > capacitor.config.json << 'EOF'
+          {
+            "appId": "com.rimermike06.builder",
+            "appName": "APK Сборщик",
+            "webDir": "www"
+          }
+          EOF
+
+          npm install @capacitor/core @capacitor/cli @capacitor/android
+          npx cap add android
+          npx cap sync android
+
+          cd android
+
+          # 1. Добавляем библиотеку биометрии AndroidX
+          if ! grep -q "androidx.biometric" app/build.gradle; then
+            sed -i '/dependencies {/a\    implementation "androidx.biometric:biometric:1.1.0"' app/build.gradle
+          fi
+
+          # 2. Создаём нативный плагин BiometricAuthPlugin.java
+          MAIN_ACT=$(find app/src/main/java -name "MainActivity.java" | head -n 1)
+          PKG_DIR=$(dirname "$MAIN_ACT")
+          PKG=$(grep "^package " "$MAIN_ACT" | sed 's/package //;s/;//' | tr -d '\r')
+
+          cat > "$PKG_DIR/BiometricAuthPlugin.java" << EOF
+          package $PKG;
+
+          import androidx.biometric.BiometricManager;
+          import androidx.biometric.BiometricPrompt;
+          import androidx.core.content.ContextCompat;
+          import androidx.fragment.app.FragmentActivity;
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+          import java.util.concurrent.Executor;
+
+          @CapacitorPlugin(name = "BiometricAuth")
+          public class BiometricAuthPlugin extends Plugin {
+              @PluginMethod
+              public void authenticate(PluginCall call) {
+                  FragmentActivity activity = getActivity();
+                  if (activity == null) {
+                      call.reject("Activity not available");
+                      return;
+                  }
+                  Executor executor = ContextCompat.getMainExecutor(activity);
+                  BiometricPrompt biometricPrompt = new BiometricPrompt(activity, executor,
+                      new BiometricPrompt.AuthenticationCallback() {
+                          @Override
+                          public void onAuthenticationError(int errorCode, CharSequence errString) {
+                              super.onAuthenticationError(errorCode, errString);
+                              call.reject(errString.toString(), String.valueOf(errorCode));
+                          }
+                          @Override
+                          public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                              super.onAuthenticationSucceeded(result);
+                              JSObject ret = new JSObject();
+                              ret.put("success", true);
+                              call.resolve(ret);
+                          }
+                      });
+
+                  BiometricPrompt.PromptInfo.Builder builder = new BiometricPrompt.PromptInfo.Builder()
+                      .setTitle(call.getString("title", "Подтвердите личность"))
+                      .setSubtitle(call.getString("subtitle", "Отпечаток пальца или пароль устройства"))
+                      .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
+
+                  activity.runOnUiThread(() -> {
+                      try {
+                          biometricPrompt.authenticate(builder.build());
+                      } catch (Exception e) {
+                          call.reject(e.getMessage());
+                      }
+                  });
+              }
+          }
+          EOF
+
+          # 3. Регистрируем плагин в MainActivity.java
+          if ! grep -q "BiometricAuthPlugin" "$MAIN_ACT"; then
+            sed -i 's/super.onCreate(savedInstanceState);/registerPlugin(BiometricAuthPlugin.class);\n    super.onCreate(savedInstanceState);/' "$MAIN_ACT"
+          fi
+
+          # 4. Собираем APK
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+          cp app/build/outputs/apk/debug/app-debug.apk ../../builder.apk
+
+      - name: Create Release with APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: builder-v1.0.${{ github.run_number }}
+          name: APK Сборщик v1.0.${{ github.run_number }}
+          files: builder.apk
