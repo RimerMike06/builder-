@@ -68,30 +68,30 @@ jobs:
           npx cap sync android
           cd android
 
-          # 1. Принудительно обновляем Gradle до версии 8.11.1
+          # 1. Обновляем Gradle до 8.11.1
           sed -i 's|distributionUrl=.*|distributionUrl=https\\://services.gradle.org/distributions/gradle-8.11.1-all.zip|' gradle/wrapper/gradle-wrapper.properties
 
-          # 2. Принудительно обновляем Android Gradle Plugin до 8.7.2
+          # 2. Обновляем AGP до 8.9.1
           node -e '
             const fs = require("fs");
             const p = "build.gradle";
             let src = fs.readFileSync(p, "utf8");
-            src = src.replace(/com.android.tools.build:gradle:[0-9.]+/g, "com.android.tools.build:gradle:8.7.2");
+            src = src.replace(/com.android.tools.build:gradle:[0-9.]+/g, "com.android.tools.build:gradle:8.9.1");
             fs.writeFileSync(p, src);
           '
 
-          # 3. Устанавливаем compileSdk и targetSdk равными 35
+          # 3. Обновляем SDK до 36 в variables.gradle
           node -e '
             const fs = require("fs");
             const p = "variables.gradle";
             let src = fs.readFileSync(p, "utf8");
-            src = src.replace(/compileSdkVersion\s*=\s*\d+/g, "compileSdkVersion = 35");
-            src = src.replace(/targetSdkVersion\s*=\s*\d+/g, "targetSdkVersion = 35");
+            src = src.replace(/compileSdkVersion\s*=\s*\d+/g, "compileSdkVersion = 36");
+            src = src.replace(/targetSdkVersion\s*=\s*\d+/g, "targetSdkVersion = 36");
             src = src.replace(/minSdkVersion\s*=\s*\d+/g, "minSdkVersion = 23");
             fs.writeFileSync(p, src);
           '
 
-          # 4. Полностью перезаписываем app/build.gradle с правильными настройками
+          # 4. Перезаписываем app/build.gradle с compileSdk 36
           APP_ID="com.rimermike06.builder"
 
           cat > app/build.gradle << EOF
@@ -99,12 +99,12 @@ jobs:
 
           android {
               namespace "$APP_ID"
-              compileSdk 35
+              compileSdk 36
 
               defaultConfig {
                   applicationId "$APP_ID"
                   minSdk 23
-                  targetSdk 35
+                  targetSdk 36
                   versionCode 1
                   versionName "1.0"
               }
